@@ -1,0 +1,3 @@
+// `*` binds tighter than `+`.
+// expect: 14
+2 + 3 * 4

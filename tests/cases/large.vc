@@ -1,0 +1,3 @@
+// Exceeds i64 at runtime: target semantics use mathematical integers.
+// expect: 85070591730234615847396907784232501249
+9223372036854775807 * 9223372036854775807

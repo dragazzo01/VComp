@@ -1,0 +1,37 @@
+[package]
+name = "vcomp"
+version = "0.1.0"
+edition = "2021"
+
+[lib]
+path = "src/lib.rs"
+# All tests live in tests/compile_cases.rs; skip the empty unit/doc-test runs.
+test = false
+doctest = false
+
+[[bin]]
+name = "vcomp"
+path = "src/main.rs"
+test = false
+
+[[test]]
+name = "compile_cases"
+harness = false
+
+[dependencies]
+# Must match the installed Verus release (see `verus --version`); bump together.
+vstd = "=0.0.0-2026-10-25-0158"
+
+[package.metadata.verus]
+verify = true
+
+[lints.rust]
+# Verus enables `cfg(verus_only)` during verification; it is used to guard
+# imports of ghost-only items that are erased in a normal `cargo build`.
+# See https://verus-lang.github.io/verus/guide/erasure.html
+unexpected_cfgs = { level = "warn", check-cfg = [
+  'cfg(verus_only)',
+] }
+
+[dev-dependencies]
+libtest-mimic = "0.8.2"
