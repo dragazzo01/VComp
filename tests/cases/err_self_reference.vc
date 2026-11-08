@@ -1,0 +1,4 @@
+// The right-hand side of `let x` cannot see the new `x`.
+// expect: error
+let x = x + 1;
+return x;

@@ -1,8 +1,7 @@
 use std::process::ExitCode;
 use std::{env, fs};
 
-use vcomp::compile::compile;
-use vcomp::parser::parse;
+use vcomp::driver::{compile_source, CompileError};
 
 /// Converts a byte offset into a 1-based (line, column) pair for error messages.
 fn line_col(src: &str, pos: usize) -> (usize, usize) {
@@ -15,7 +14,10 @@ fn line_col(src: &str, pos: usize) -> (usize, usize) {
 fn main() -> ExitCode {
     let args: Vec<String> = env::args().collect();
     let [_, path] = args.as_slice() else {
-        eprintln!("usage: {} <file.vc>", args.first().map_or("vcomp", String::as_str));
+        eprintln!(
+            "usage: {} <file.vc>",
+            args.first().map_or("vcomp", String::as_str)
+        );
         return ExitCode::from(2);
     };
 
@@ -27,17 +29,33 @@ fn main() -> ExitCode {
         }
     };
 
-    let ast = match parse(&src) {
-        Ok(ast) => ast,
-        Err(e) => {
-            let (line, col) = line_col(&src, e.pos);
-            eprintln!("{path}:{line}:{col}: error: {}", e.msg);
-            return ExitCode::FAILURE;
+    match compile_source(src.as_bytes()) {
+        Ok(program) => {
+            println!("{program}");
+            ExitCode::SUCCESS
         }
-    };
-
-    for instr in compile(&ast) {
-        println!("{instr:?}");
+        Err(err) => {
+            let (byte, msg) = match err {
+                CompileError::Lex(byte) => (byte, "invalid token".to_string()),
+                CompileError::Parse { byte, at_end: true } => {
+                    (byte, "unexpected end of input".to_string())
+                }
+                CompileError::Parse {
+                    byte,
+                    at_end: false,
+                } => (byte, "syntax error".to_string()),
+                CompileError::Unbound(name) => {
+                    eprintln!("{path}: error: use of undefined variable `{name}`");
+                    return ExitCode::FAILURE;
+                }
+                CompileError::TooManyRegs => {
+                    eprintln!("{path}: error: program needs too many registers");
+                    return ExitCode::FAILURE;
+                }
+            };
+            let (line, col) = line_col(&src, byte);
+            eprintln!("{path}:{line}:{col}: error: {msg}");
+            ExitCode::FAILURE
+        }
     }
-    ExitCode::SUCCESS
 }

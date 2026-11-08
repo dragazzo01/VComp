@@ -1,2 +1,2 @@
 // expect: 5
-2 + 3
+return 2 + 3;

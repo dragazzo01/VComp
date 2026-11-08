@@ -1,0 +1,6 @@
+// A later `let` shadows an earlier one, and its right-hand side sees the old value.
+// expect: 12
+let x = 5;
+let x = x + 1;
+let x = x * 2;
+return x;

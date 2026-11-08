@@ -1,5 +1,5 @@
 // Whitespace and comments may appear anywhere.
 // expect: 61
-(1 + 2) * // inline comment
+return (1 + 2) * // inline comment
   (3 + 4)
-  + 40
+  + 40;

@@ -1,23 +1,28 @@
 //! Runs every `tests/cases/*.vc` file through the compiler, one test per file.
 //!
 //! Each file states its expected outcome on a line of the form
-//!   `// expect: <integer>`  — compiles, and the code leaves that value on the stack
-//!   `// expect: error`      — rejected by the front end
+//!   `// expect: <integer>`  — compiles, and the program returns that value
+//!   `// expect: error`      — rejected (lex, parse, or undefined-variable error)
 //!
-//! For successful cases the compiled code is executed on a test-only stack machine
-//! and also cross-checked against direct evaluation of the AST. These interpreters
-//! use `i128` with checked arithmetic to mirror the spec's mathematical integers;
+//! The harness goes through `driver::compile_source`, the same entry point as the CLI.
+//!
+//! For successful cases the compiled program is executed on a test-only three-address
+//! interpreter and also cross-checked against direct evaluation of the source program. These interpreters
+//! use `i128` with checked arithmetic to approximate mathematical integers;
 //! a case whose values exceed `i128` fails rather than silently wrapping.
-
+use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 
 use libtest_mimic::{Arguments, Failed, Trial};
 
-use vcomp::compile::compile;
-use vcomp::parser::parse;
-use vcomp::source::Expr;
-use vcomp::target::Instr;
+use vcomp::driver::{compile_source, CompileError};
+use vcomp::frontend::lexer::lex;
+use vcomp::frontend::parser::parse;
+use vcomp::ir::name::Name;
+use vcomp::ir::ast::{Expr, Binop as ASTBinop, Program as ASTProgram, Statement};
+use vcomp::ir::tempasm::{Instr, Operand, Binop, Program};
+//use vstd::rwlock::RwLockToks::State;
 
 enum Expect {
     Value(i128),
@@ -39,51 +44,104 @@ fn read_expect(path: &Path, src: &str) -> Expect {
     }
 }
 
-fn eval(e: &Expr) -> Option<i128> {
+fn eval(e: &Expr, env: &HashMap<Name, i128>) -> Option<i128> {
     match e {
         Expr::Const(n) => Some(*n as i128),
-        Expr::Add(a, b) => eval(a)?.checked_add(eval(b)?),
-        Expr::Mul(a, b) => eval(a)?.checked_mul(eval(b)?),
+        Expr::Var(x) => env.get(x).copied(),
+        Expr::Binop(a, op, b) => {
+            let a = eval(a, env)?;
+            let b = eval(b, env)?;
+            match op {
+                ASTBinop::Add => a.checked_add(b),
+                ASTBinop::Mul => a.checked_mul(b),
+            }
+        },
     }
 }
 
-fn run(code: &[Instr]) -> Result<Vec<i128>, String> {
-    let mut stack: Vec<i128> = Vec::new();
-    for (pc, instr) in code.iter().enumerate() {
-        match instr {
-            Instr::Push(n) => stack.push(*n as i128),
-            Instr::Add | Instr::Mul => {
-                let (Some(b), Some(a)) = (stack.pop(), stack.pop()) else {
-                    return Err(format!("stack underflow at pc {pc} ({instr:?})"));
-                };
-                let r = match instr {
-                    Instr::Add => a.checked_add(b),
-                    _ => a.checked_mul(b),
-                };
-                stack.push(r.ok_or_else(|| format!("i128 overflow at pc {pc}"))?);
-            }
+fn eval_program(p: &ASTProgram) -> Option<i128> {
+    let mut env = HashMap::new();
+    for s in &p.stmts {
+        match s {
+            Statement::Decl(d) =>  {
+                let v = eval(&d.rhs, &env)?;
+                env.insert(d.name, v);
+            },
+            Statement::Return(r) => {
+                return eval(r, &env);
+            },
         }
+        
     }
-    Ok(stack)
+    None
+}
+
+fn get(operand: &Operand, regs: &HashMap<u64, i128>) -> Result<i128, String> {
+    match operand {
+        Operand::Imm(i) => Ok(*i as i128),
+        Operand::Temp(t) => regs.get(t).copied().ok_or(format!("r{t} is not defined")), 
+    }
+}
+
+fn run(p: &Program) -> Result<i128, String> {
+    let mut regs: HashMap<u64, i128> = HashMap::new();
+    for instr in p.code.iter() {
+        match instr {
+            Instr::Move { dst, src } => {
+                let v = get(src, &regs)?;
+                regs.insert(*dst, v);
+            },
+            Instr::Binop { dst, lhs, op, rhs } => {
+                let a = get(lhs, &regs)?;
+                let b = get(rhs, &regs)?;
+                let v = match op {
+                    Binop::Add => a.checked_add(b),
+                    Binop::Mul => a.checked_mul(b),
+                }.ok_or("underflow/overflow detected")?;
+                regs.insert(*dst, v);
+            },
+            Instr::Ret(r) => {
+                return get(r, &regs);
+            },
+        };
+    }
+    Err("No return statement".to_string())
 }
 
 fn check(path: &Path) -> Result<(), String> {
     let src = fs::read_to_string(path).map_err(|e| e.to_string())?;
-    let expect = read_expect(path, &src);
-    let parsed = parse(&src);
-    let (want, ast) = match (expect, parsed) {
-        (Expect::Error, Err(_)) => return Ok(()),
-        (Expect::Error, Ok(_)) => return Err("expected a parse error, but it parsed".into()),
-        (Expect::Value(_), Err(e)) => return Err(format!("parse error at {}: {}", e.pos, e.msg)),
-        (Expect::Value(v), Ok(ast)) => (v, ast),
+    let (want, program) = match (read_expect(path, &src), compile_source(src.as_bytes())) {
+        (
+            Expect::Error,
+            Err(CompileError::Lex(_) | CompileError::Parse { .. } | CompileError::Unbound(_)),
+        ) => return Ok(()),
+        (_, Err(CompileError::TooManyRegs)) => return Err("ran out of registers".into()),
+        (Expect::Error, Ok(p)) => return Err(format!("expected an error, but it compiled:\n{p}")),
+        (Expect::Value(_), Err(CompileError::Lex(b))) => {
+            return Err(format!("lex error at byte {b}"))
+        }
+        (Expect::Value(_), Err(CompileError::Parse { byte, .. })) => {
+            return Err(format!("parse error at byte {byte}"))
+        }
+        (Expect::Value(_), Err(CompileError::Unbound(name))) => {
+            return Err(format!("undefined variable `{name}`"))
+        }
+        (Expect::Value(v), Ok(p)) => (v, p),
     };
-    let code = compile(&ast);
-    let stack = run(&code)?;
-    if stack != [want] {
-        return Err(format!("expected final stack [{want}], got {stack:?}\ncode: {code:?}"));
+    let got = run(&program)?;
+    if got != want {
+        return Err(format!(
+            "expected {want}, program returned {got}\n{program}"
+        ));
     }
-    if eval(&ast) != Some(want) {
-        return Err(format!("source evaluation gave {:?}, expected {want}", eval(&ast)));
+    // Cross-check the source semantics on the parsed AST.
+    let (toks, _, _) = lex(src.as_bytes()).map_err(|_| "lex failed on second pass")?;
+    let ast = parse(&toks).map_err(|_| "parse failed on second pass")?;
+    if eval_program(&ast) != Some(want) {
+        return Err(format!(
+            "source evaluation gave {:?}, expected {want}",
+            eval_program(&ast)
+        ));
     }
     Ok(())
 }
@@ -96,7 +154,11 @@ fn main() {
         .filter(|p| p.extension().is_some_and(|x| x == "vc"))
         .collect();
     cases.sort();
-    assert!(!cases.is_empty(), "no test cases found in {}", dir.display());
+    assert!(
+        !cases.is_empty(),
+        "no test cases found in {}",
+        dir.display()
+    );
 
     let trials = cases
         .into_iter()

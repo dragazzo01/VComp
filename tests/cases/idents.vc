@@ -1,0 +1,8 @@
+// Identifiers: letters, digits and underscores, not starting with a digit.
+// Keywords only match whole words.
+// expect: 6
+let _x1 = 1;
+let letter = 2;
+let mutable = 3;
+let returned = _x1 + letter + mutable;
+return returned;

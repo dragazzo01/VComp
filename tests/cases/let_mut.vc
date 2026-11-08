@@ -1,0 +1,5 @@
+// `mut` parses but has no effect until assignment exists.
+// expect: 7
+let mut x = 3;
+let y = x + 4;
+return y;
