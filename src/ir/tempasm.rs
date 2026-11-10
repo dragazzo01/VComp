@@ -158,7 +158,42 @@ impl Program {
 
     }
 
-    pub proof fn eval_lemma(a: Seq<Instr>, e: Operand, m: Map<Reg, i64>) 
+    /// Well-formedness splits over `a + b` the same way `exec_stms` does: `b` is checked
+    /// against the registers defined after running `a`, which are exactly `exec_stms(a, m).dom()`.
+    pub proof fn wf_compose_lemma(a: Seq<Instr>, b: Seq<Instr>, m: Map<Reg, i64>)
+        requires forall |i| 0 <= i < a.len() ==> !(a[i] is Ret)
+        ensures
+            Self::wf_instrs(a + b, m.dom())
+                == (Self::wf_instrs(a, m.dom()) && Self::wf_instrs(b, exec_stms(a, m).dom())),
+        decreases a.len()
+    {
+        if a.len() == 0 {
+            assert(a + b =~= b);
+        } else {
+            assert((a + b).drop_first() =~= a.drop_first() + b);
+            match a.first() {
+                Instr::Move { dst, src } => {
+                    let mnew = m.insert(dst, src.eval(m));
+                    assert(mnew.dom() =~= m.dom().insert(dst));
+                    Self::wf_compose_lemma(a.drop_first(), b, mnew);
+                },
+                Instr::Binop { dst, op, lhs, rhs } => {
+                    let l = lhs.eval(m);
+                    let r = rhs.eval(m);
+                    let v = match op {
+                        Binop::Add => l.wrapping_add(r),
+                        Binop::Mul => l.wrapping_mul(r),
+                    };
+                    let mnew = m.insert(dst, v);
+                    assert(mnew.dom() =~= m.dom().insert(dst));
+                    Self::wf_compose_lemma(a.drop_first(), b, mnew);
+                },
+                Instr::Ret(_) => (),
+            }
+        }
+    }
+
+    pub proof fn eval_lemma(a: Seq<Instr>, e: Operand, m: Map<Reg, i64>)
         requires forall |i| 0 <= i < a.len() ==> !(a[i] is Ret)
         ensures eval_stms(a.push(Instr::Ret(e)), m) == e.eval(exec_stms(a, m))
         decreases a.len()

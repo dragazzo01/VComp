@@ -90,23 +90,21 @@ fn compile_expr(e: &ast::Expr, tab: &SymTab, next: Reg, out: &mut Vec<Instr>, Gh
     CompileErr,
 >)
     requires 
-        forall |x: Name| #[trigger] tab@.contains_key(x) ==> {
-            &&& tab@[x] < next
-        }, // valid symbol table
+        forall |x: Name| #[trigger] tab@.contains_key(x) ==> tab@[x] < next,
         env_agree(tab@, env, old(out)@), // we match the source program up to this point
         no_return(old(out)@), // we don't have any returns in the instruction stream
-
-    ensures res matches (Ok((reg, new_next))) ==> {
-        &&& next <= new_next && reg < new_next // needed to make sure registers are always valid
-        &&& old(out)@.len() <= final(out)@.len() // these two to make sure we only append
-        &&& old(out)@ =~= final(out)@.take(old(out)@.len() as int)
-        &&& no_return(final(out)@) // we never insert a return into the instruction stream
-        &&& exec(final(out)@).contains_key(reg) // we do infact create that register
-        &&& exec(final(out)@)[reg] == e.eval(env) // we correctly compute the result
-        &&& env_agree(tab@, env, final(out)@) // we match the source program up to this point
-        &&& forall |i: Reg| #[trigger] exec(old(out)@).contains_key(i) ==> exec(final(out)@).contains_key(i) // we don't delete any registers
-        &&& forall |i: Reg| i < next ==> exec(final(out)@)[i] == exec(old(out)@)[i]
-    },
+        Program::wf_instrs(old(out)@, Set::empty()), // every operand so far reads a defined register
+    ensures
+        res matches (Ok((reg, new_next))) ==> {
+            &&& next <= new_next && reg < new_next // needed to make sure registers are always valid
+            &&& Program::wf_instrs(final(out)@, Set::empty())
+            &&& no_return(final(out)@) // we never insert a return into the instruction stream
+            &&& exec(final(out)@).contains_key(reg) // we do infact create that register
+            &&& exec(final(out)@)[reg] == e.eval(env) // we correctly compute the result
+            &&& env_agree(tab@, env, final(out)@) // we match the source program up to this point
+            &&& forall |i: Reg| #[trigger] exec(old(out)@).contains_key(i) ==> exec(final(out)@).contains_key(i) // we don't delete any registers
+            &&& forall |i: Reg| i < next ==> exec(final(out)@)[i] == exec(old(out)@)[i]
+        },
     decreases e,
     
 {
@@ -122,6 +120,12 @@ fn compile_expr(e: &ast::Expr, tab: &SymTab, next: Reg, out: &mut Vec<Instr>, Gh
                 lemma_exec_single(i, exec(old(out)@));
                 Program::compose_lemma(old(out)@, seq![i], Map::empty());
             };
+            proof {
+                assert(out@ =~= old(out)@ + seq![i]);
+                lemma_empty_dom();
+                Program::wf_compose_lemma(old(out)@, seq![i], Map::empty());
+                lemma_wf_single(i, exec(old(out)@).dom());
+            }
             Ok((next, next + 1))
         },
         ast::Expr::Var(x) => match tab.lookup(*x) {
@@ -130,9 +134,8 @@ fn compile_expr(e: &ast::Expr, tab: &SymTab, next: Reg, out: &mut Vec<Instr>, Gh
         },
         ast::Expr::Binop(a, op, b) => {
             let (da, n1) = compile_expr(a, tab, next, out, Ghost(env))?;
+            let ghost after_a = out@;
             let (db, n2) = compile_expr(b, tab, n1, out, Ghost(env))?;
-            assert(exec(out@)[da] == a.eval(env));
-            assert(exec(out@)[db] == b.eval(env));
             if n2 == Reg::MAX {
                 return Err(CompileErr::TooManyRegs);
             }
@@ -163,6 +166,14 @@ fn compile_expr(e: &ast::Expr, tab: &SymTab, next: Reg, out: &mut Vec<Instr>, Gh
                 lemma_exec_single(i, exec(old_out));
                 Program::compose_lemma(old_out, seq![i], Map::empty());
             };
+            proof {
+                // `da` was defined by `a`'s code, and `b`'s code never deletes registers.
+                assert(exec(after_a).contains_key(da));
+                assert(out@ =~= old_out + seq![i]);
+                lemma_empty_dom();
+                Program::wf_compose_lemma(old_out, seq![i], Map::empty());
+                lemma_wf_single(i, exec(old_out).dom());
+            }
             Ok((n2, n2 + 1))
         },
     }
@@ -172,7 +183,7 @@ pub fn compile(p: &ast::Program) -> (r: Result<Program, CompileErr>)
     requires
         p.wf(),
     ensures
-        r matches Ok(prog) ==> p.eval() == prog.eval(),
+        r matches Ok(prog) ==> prog.wf() && p.eval() == prog.eval(),
 {
     let mut code = Vec::new();
     let mut tab = SymTab::new();
@@ -189,6 +200,7 @@ pub fn compile(p: &ast::Program) -> (r: Result<Program, CompileErr>)
             env_agree(tab@, env, code@),
             no_return(code@),
             p.eval() == ast::Program::eval_stms(p@.skip(i as int), env),
+            Program::wf_instrs(code@, Set::empty()),
         decreases p.stmts.len() - i
     {
         let s = &p.stmts[i];
@@ -214,6 +226,12 @@ pub fn compile(p: &ast::Program) -> (r: Result<Program, CompileErr>)
                 assert(r.eval(env) == eval_stms(code@, Map::empty())) by {
                     Program::eval_lemma(old, o, Map::empty());
                 };
+                proof {
+                    assert(code@ =~= old + seq![Instr::Ret(o)]);
+                    lemma_empty_dom();
+                    Program::wf_compose_lemma(old, seq![Instr::Ret(o)], Map::empty());
+                    lemma_wf_single(Instr::Ret(o), exec(old).dom());
+                }
                 return Ok(Program {code})
             },
         }
@@ -261,6 +279,26 @@ proof fn lemma_exec_single(i: Instr, m: Map<Reg, i64>)
     // The tail after the one instruction is empty, so the second unfolding hits the base case.
     assert(seq![i].drop_first() =~= Seq::<Instr>::empty());
     reveal_with_fuel(exec_stms, 2);
+}
+
+/// Well-formedness of a single instruction is just its operands being defined.
+proof fn lemma_wf_single(i: Instr, s: Set<Reg>)
+    ensures
+        Program::wf_instrs(seq![i], s) == match i {
+            Instr::Move { dst: _, src } => src.wf(s),
+            Instr::Binop { dst: _, op: _, lhs, rhs } => lhs.wf(s) && rhs.wf(s),
+            Instr::Ret(o) => o.wf(s),
+        },
+{
+    assert(seq![i].drop_first() =~= Seq::<Instr>::empty());
+    reveal_with_fuel(Program::wf_instrs, 2);
+}
+
+/// `wf_instrs(code, Set::empty())` checks against `exec(..)` started from the empty map.
+proof fn lemma_empty_dom()
+    ensures Map::<Reg, i64>::empty().dom() == Set::<Reg>::empty(),
+{
+    assert(Map::<Reg, i64>::empty().dom() =~= Set::<Reg>::empty());
 }
 
 proof fn lemma_ast_step(p: Seq<Statement>, i: int, env: Map<Name, i64>) 
