@@ -92,11 +92,8 @@ impl Program {
             true
         } else {
             let statement = s.first();
-            statement.wf(env) && 
-            match s.first() {
-                Statement::Decl(d) => {
-                    Self::wf_stms(s.drop_first(), env.insert(d.name))
-                },
+            statement.wf(env) && match s.first() {
+                Statement::Decl(d) => { Self::wf_stms(s.drop_first(), env.insert(d.name)) },
                 Statement::Return(r) => { s.len() == 1 },
             }
         }
