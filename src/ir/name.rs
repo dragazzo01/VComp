@@ -11,15 +11,48 @@
 //! bytes get different ones). The table is a plain `Vec` searched linearly, because that
 //! is easy to verify. Swap in a hash map later if it ever matters.
 use std::fmt::{Display, Formatter, Result};
+use vstd::prelude::*;
+
+verus! {
 
 /// An interned identifier. Only meaningful together with the `Names` that produced it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct Name(usize);
 
+impl Name {
+    /// Equality with a spec. Use this instead of `==` in verified code: Verus doesn't know
+    /// the derived `PartialEq` means mathematical equality.
+    pub fn same(self, other: Name) -> (b: bool)
+        ensures
+            b == (self == other),
+    {
+        self.0 == other.0
+    }
+}
+
 /// Interning table: `Name(i)` stands for `bytes[i]`, and the entries are all distinct.
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Default)]
 pub struct Names {
     bytes: Vec<Vec<u8>>,
+}
+
+/// Byte-by-byte equality. Verus can't reason about `==` on slices directly.
+fn bytes_eq(a: &[u8], b: &[u8]) -> bool {
+    if a.len() != b.len() {
+        return false;
+    }
+    let mut i = 0;
+    while i < a.len()
+        invariant
+            a.len() == b.len(),
+        decreases a.len() - i,
+    {
+        if a[i] != b[i] {
+            return false;
+        }
+        i += 1;
+    }
+    true
 }
 
 impl Names {
@@ -30,16 +63,23 @@ impl Names {
     /// Returns the `Name` for `s`, adding it if it's new.
     pub fn intern(&mut self, s: &[u8]) -> Name {
         let mut i = 0;
-        while i < self.bytes.len() {
-            if self.bytes[i].as_slice() == s {
+        while i < self.bytes.len()
+            decreases self.bytes.len() - i,
+        {
+            if bytes_eq(self.bytes[i].as_slice(), s) {
                 return Name(i);
             }
             i += 1;
         }
-        self.bytes.push(s.to_vec());
+        self.bytes.push(vstd::slice::slice_to_vec(s));
         Name(i)
     }
+}
 
+} // verus!
+// Only used for messages, so it stays outside `verus!` for now. Bringing it inside needs a
+// spec saying when a `Name` is valid for this table (the indexing must be in bounds).
+impl Names {
     /// The bytes `n` stands for. Panics if `n` came from a different table.
     pub fn get(&self, n: Name) -> &[u8] {
         &self.bytes[n.0]

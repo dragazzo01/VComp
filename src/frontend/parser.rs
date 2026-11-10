@@ -70,7 +70,7 @@ fn parse_stmt(t: &[Token], i: usize) -> PResult<Statement> {
     let i = expect(t, i + 1, Token::Eq)?;
     let (rhs, i) = parse_expr(t, i)?;
     let i = expect(t, i, Token::Semi)?;
-    Ok((Statement::Decl(Declartion { mutable, name, rhs }), i))
+    Ok((Statement::Decl(Declaration { mutable, name, rhs }), i))
 }
 
 /// Parses a whole token sequence as a program.

@@ -18,8 +18,14 @@ pub enum CompileError {
 pub fn compile_source(src: &[u8]) -> Result<Program, CompileError> {
     let (toks, pos, names) = lex(src).map_err(CompileError::Lex)?;
     let p = parse(&toks).map_err(|idx| match pos.get(idx) {
-        Some(&byte) => CompileError::Parse { byte, at_end: false },
-        None => CompileError::Parse { byte: src.len(), at_end: true },
+        Some(&byte) => CompileError::Parse {
+            byte,
+            at_end: false,
+        },
+        None => CompileError::Parse {
+            byte: src.len(),
+            at_end: true,
+        },
     })?;
     compile(&p).map_err(|e| match e {
         CompileErr::Unbound(x) => CompileError::Unbound(names.display(x).to_string()),

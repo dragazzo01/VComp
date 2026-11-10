@@ -1,0 +1,5 @@
+{
+    // Use the same Verus as `cargo verus verify` (matches vstd =0.0.0-2026-10-25-0158 in Cargo.toml),
+    // instead of the newer copy verus-analyzer downloads into its globalStorage.
+    "verus-analyzer.verus.binary": "/home/dragazzo/.local/share/verus/verus-x86-linux/verus"
+}

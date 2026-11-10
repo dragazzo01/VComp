@@ -19,9 +19,9 @@ use libtest_mimic::{Arguments, Failed, Trial};
 use vcomp::driver::{compile_source, CompileError};
 use vcomp::frontend::lexer::lex;
 use vcomp::frontend::parser::parse;
+use vcomp::ir::ast::{Binop as ASTBinop, Expr, Program as ASTProgram, Statement};
 use vcomp::ir::name::Name;
-use vcomp::ir::ast::{Expr, Binop as ASTBinop, Program as ASTProgram, Statement};
-use vcomp::ir::tempasm::{Instr, Operand, Binop, Program};
+use vcomp::ir::tempasm::{Binop, Instr, Operand, Program};
 //use vstd::rwlock::RwLockToks::State;
 
 enum Expect {
@@ -55,7 +55,7 @@ fn eval(e: &Expr, env: &HashMap<Name, i128>) -> Option<i128> {
                 ASTBinop::Add => a.checked_add(b),
                 ASTBinop::Mul => a.checked_mul(b),
             }
-        },
+        }
     }
 }
 
@@ -63,15 +63,14 @@ fn eval_program(p: &ASTProgram) -> Option<i128> {
     let mut env = HashMap::new();
     for s in &p.stmts {
         match s {
-            Statement::Decl(d) =>  {
+            Statement::Decl(d) => {
                 let v = eval(&d.rhs, &env)?;
                 env.insert(d.name, v);
-            },
+            }
             Statement::Return(r) => {
                 return eval(r, &env);
-            },
+            }
         }
-        
     }
     None
 }
@@ -79,7 +78,7 @@ fn eval_program(p: &ASTProgram) -> Option<i128> {
 fn get(operand: &Operand, regs: &HashMap<u64, i128>) -> Result<i128, String> {
     match operand {
         Operand::Imm(i) => Ok(*i as i128),
-        Operand::Temp(t) => regs.get(t).copied().ok_or(format!("r{t} is not defined")), 
+        Operand::Temp(t) => regs.get(t).copied().ok_or(format!("r{t} is not defined")),
     }
 }
 
@@ -90,19 +89,20 @@ fn run(p: &Program) -> Result<i128, String> {
             Instr::Move { dst, src } => {
                 let v = get(src, &regs)?;
                 regs.insert(*dst, v);
-            },
+            }
             Instr::Binop { dst, lhs, op, rhs } => {
                 let a = get(lhs, &regs)?;
                 let b = get(rhs, &regs)?;
                 let v = match op {
                     Binop::Add => a.checked_add(b),
                     Binop::Mul => a.checked_mul(b),
-                }.ok_or("underflow/overflow detected")?;
+                }
+                .ok_or("underflow/overflow detected")?;
                 regs.insert(*dst, v);
-            },
+            }
             Instr::Ret(r) => {
                 return get(r, &regs);
-            },
+            }
         };
     }
     Err("No return statement".to_string())
