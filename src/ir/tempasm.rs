@@ -76,6 +76,24 @@ pub open spec fn eval_stms(p: Seq<Instr>, regs: Map<Reg, i64>) -> i64
     }
 }
 
+pub open spec fn wf_instrs(p: Seq<Instr>, env: Set<Reg>) -> bool
+    decreases p.len(),
+{
+    if p.len() == 0 {
+        true
+    } else {
+        match p.first() {
+            Instr::Move { dst, src } => {
+                src.wf(env) && wf_instrs(p.drop_first(), env.insert(dst))
+            },
+            Instr::Binop { dst, op: _, lhs, rhs } => {
+                lhs.wf(env) && rhs.wf(env) && wf_instrs(p.drop_first(), env.insert(dst))
+            },
+            Instr::Ret(ret) => { ret.wf(env) && p.len() == 1 },
+        }
+    }
+}
+
 /// A compiled program: straight-line code, then `ret ret`.
 #[derive(Debug, PartialEq, Eq)]
 pub struct Program {
@@ -87,26 +105,8 @@ impl Program {
         self.code@
     }
 
-    pub open spec fn wf_instrs(p: Seq<Instr>, env: Set<Reg>) -> bool
-        decreases p.len(),
-    {
-        if p.len() == 0 {
-            true
-        } else {
-            match p.first() {
-                Instr::Move { dst, src } => {
-                    src.wf(env) && Self::wf_instrs(p.drop_first(), env.insert(dst))
-                },
-                Instr::Binop { dst, op: _, lhs, rhs } => {
-                    lhs.wf(env) && rhs.wf(env) && Self::wf_instrs(p.drop_first(), env.insert(dst))
-                },
-                Instr::Ret(ret) => { ret.wf(env) && p.len() == 1 },
-            }
-        }
-    }
-
     pub open spec fn wf(&self) -> bool {
-        self@.len() > 0 && self@.last() is Ret && Self::wf_instrs(self@, Set::empty())
+        self@.len() > 0 && self@.last() is Ret && wf_instrs(self@, Set::empty())
     }
 
     pub open spec fn eval(&self) -> i64 {

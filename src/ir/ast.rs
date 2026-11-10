@@ -70,6 +70,36 @@ impl Statement {
     }
 }
 
+pub open spec fn wf_stms(s: Seq<Statement>, env: Set<Name>) -> bool
+    decreases s.len(),
+{
+    if s.len() == 0 {
+        true
+    } else {
+        let statement = s.first();
+        statement.wf(env) && match s.first() {
+            Statement::Decl(d) => { wf_stms(s.drop_first(), env.insert(d.name)) },
+            Statement::Return(r) => { s.len() == 1 },
+        }
+    }
+}
+
+pub open spec fn eval_stms(p: Seq<Statement>, env: Map<Name, i64>) -> i64
+    decreases p.len(),
+{
+    if p.len() == 0 {
+        0
+    } else {
+        match p.first() {
+            Statement::Decl(d) => {
+                let v = d.rhs.eval(env);
+                eval_stms(p.drop_first(), env.insert(d.name, v))
+            },
+            Statement::Return(r) => { r.eval(env) },
+        }
+    }
+}
+
 /// `stmts... return ret;`
 #[derive(Debug, PartialEq, Eq)]
 pub struct Program {
@@ -85,44 +115,14 @@ impl View for Program {
 }
 
 impl Program {
-    pub open spec fn wf_stms(s: Seq<Statement>, env: Set<Name>) -> bool
-        decreases s.len(),
-    {
-        if s.len() == 0 {
-            true
-        } else {
-            let statement = s.first();
-            statement.wf(env) && match s.first() {
-                Statement::Decl(d) => { Self::wf_stms(s.drop_first(), env.insert(d.name)) },
-                Statement::Return(r) => { s.len() == 1 },
-            }
-        }
-    }
-
     pub open spec fn wf(&self) -> bool {
         &&& self@.len() >= 1
         &&& self@.last() is Return
-        &&& Self::wf_stms(self@, Set::empty())
-    }
-
-    pub open spec fn eval_stms(p: Seq<Statement>, env: Map<Name, i64>) -> i64
-        decreases p.len(),
-    {
-        if p.len() == 0 {
-            0
-        } else {
-            match p.first() {
-                Statement::Decl(d) => {
-                    let v = d.rhs.eval(env);
-                    Self::eval_stms(p.drop_first(), env.insert(d.name, v))
-                },
-                Statement::Return(r) => { r.eval(env) },
-            }
-        }
+        &&& wf_stms(self@, Set::empty())
     }
 
     pub open spec fn eval(&self) -> i64 {
-        Self::eval_stms(self@, Map::empty())
+        eval_stms(self@, Map::empty())
     }
 }
 

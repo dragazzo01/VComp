@@ -50,8 +50,8 @@ pub proof fn wf_compose_lemma(a: Seq<Instr>, b: Seq<Instr>, m: Map<Reg, i64>)
     requires
         no_return(a),
     ensures
-        Program::wf_instrs(a + b, m.dom()) == (Program::wf_instrs(a, m.dom())
-            && Program::wf_instrs(b, exec_stms(a, m).dom())),
+        wf_instrs(a + b, m.dom()) == (wf_instrs(a, m.dom())
+            && wf_instrs(b, exec_stms(a, m).dom())),
     decreases a.len(),
 {
     if a.len() == 0 {
@@ -97,14 +97,14 @@ pub proof fn lemma_exec_single(i: Instr, m: Map<Reg, i64>)
 /// Well-formedness of a single instruction is just its operands being defined.
 pub proof fn lemma_wf_single(i: Instr, s: Set<Reg>)
     ensures
-        Program::wf_instrs(seq![i], s) == match i {
+        wf_instrs(seq![i], s) == match i {
             Instr::Move { dst: _, src } => src.wf(s),
             Instr::Binop { dst: _, op: _, lhs, rhs } => lhs.wf(s) && rhs.wf(s),
             Instr::Ret(o) => o.wf(s),
         },
 {
     assert(seq![i].drop_first() =~= Seq::<Instr>::empty());
-    reveal_with_fuel(Program::wf_instrs, 2);
+    reveal_with_fuel(wf_instrs, 2);
 }
 
 /// `wf_instrs(code, Set::empty())` checks against `exec(..)` started from the empty map.

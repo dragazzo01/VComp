@@ -106,7 +106,7 @@ fn compile_expr(
         forall|x: Name| #[trigger] tab@.contains_key(x) ==> tab@[x] < next,
         env_agree(tab@, env, old(out)@),  // we match the source program up to this point
         no_return(old(out)@),  // we don't have any returns in the instruction stream
-        Program::wf_instrs(
+        wf_instrs(
             old(out)@,
             Set::empty(),
         ),  // every operand so far reads a defined register
@@ -115,7 +115,7 @@ fn compile_expr(
         res matches (Ok((reg, new_next))) ==> {
             &&& next <= new_next && reg
                 < new_next  // needed to make sure registers are always valid
-            &&& Program::wf_instrs(final(out)@, Set::empty())
+            &&& wf_instrs(final(out)@, Set::empty())
             &&& no_return(
                 final(out)@,
             )  // we never insert a return into the instruction stream
@@ -227,8 +227,8 @@ pub fn compile(p: &ast::Program) -> (r: Result<Program, CompileErr>)
             forall|x: Name| #[trigger] tab@.contains_key(x) ==> tab@[x] < next,
             env_agree(tab@, env, code@),
             no_return(code@),
-            p.eval() == ast::Program::eval_stms(p@.skip(i as int), env),
-            Program::wf_instrs(code@, Set::empty()),
+            p.eval() == ast::eval_stms(p@.skip(i as int), env),
+            wf_instrs(code@, Set::empty()),
         decreases p.stmts.len() - i,
     {
         let s = &p.stmts[i];
