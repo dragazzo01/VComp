@@ -1,0 +1,3 @@
+// i64::MAX + 1 wraps around to i64::MIN.
+// expect: -9223372036854775808
+return 9223372036854775807 + 1;

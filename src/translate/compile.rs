@@ -4,9 +4,14 @@
 //! most recent entry for a name wins, which is how shadowing works. Reading a variable emits
 //! no code: the expression's result is just the variable's register. That only works because
 //! variables are immutable, so `mut` will need copies once assignment exists.
-use crate::ir::ast::{self, Statement};
+use crate::ir::ast;
 use crate::ir::name::Name;
 use crate::ir::tempasm::*;
+// Proof-only imports: only present under Verus (plain `cargo build` erases ghost code).
+#[cfg(verus_only)]
+use crate::proof::ast::*;
+#[cfg(verus_only)]
+use crate::proof::tempasm::*;
 use vstd::prelude::*;
 
 verus! {
@@ -143,12 +148,12 @@ fn compile_expr(
             assert(exec(out@) =~= exec(old(out)@).insert(next, *n)) by {
                 assert(out@ =~= old(out)@ + seq![i]);
                 lemma_exec_single(i, exec(old(out)@));
-                Program::compose_lemma(old(out)@, seq![i], Map::empty());
+                compose_lemma(old(out)@, seq![i], Map::empty());
             };
             proof {
                 assert(out@ =~= old(out)@ + seq![i]);
                 lemma_empty_dom();
-                Program::wf_compose_lemma(old(out)@, seq![i], Map::empty());
+                wf_compose_lemma(old(out)@, seq![i], Map::empty());
                 lemma_wf_single(i, exec(old(out)@).dom());
             }
             Ok((next, next + 1))
@@ -187,14 +192,14 @@ fn compile_expr(
             assert(exec(out@) =~= exec(old_out).insert(n2, v)) by {
                 assert(out@ =~= old_out + seq![i]);
                 lemma_exec_single(i, exec(old_out));
-                Program::compose_lemma(old_out, seq![i], Map::empty());
+                compose_lemma(old_out, seq![i], Map::empty());
             };
             proof {
                 // `da` was defined by `a`'s code, and `b`'s code never deletes registers.
                 assert(exec(after_a).contains_key(da));
                 assert(out@ =~= old_out + seq![i]);
                 lemma_empty_dom();
-                Program::wf_compose_lemma(old_out, seq![i], Map::empty());
+                wf_compose_lemma(old_out, seq![i], Map::empty());
                 lemma_wf_single(i, exec(old_out).dom());
             }
             Ok((n2, n2 + 1))
@@ -247,12 +252,12 @@ pub fn compile(p: &ast::Program) -> (r: Result<Program, CompileErr>)
                 let o = Operand::Temp(d);
                 code.push(Instr::Ret(o));
                 assert(r.eval(env) == eval_stms(code@, Map::empty())) by {
-                    Program::eval_lemma(old, o, Map::empty());
+                    eval_lemma(old, o, Map::empty());
                 };
                 proof {
                     assert(code@ =~= old + seq![Instr::Ret(o)]);
                     lemma_empty_dom();
-                    Program::wf_compose_lemma(old, seq![Instr::Ret(o)], Map::empty());
+                    wf_compose_lemma(old, seq![Instr::Ret(o)], Map::empty());
                     lemma_wf_single(Instr::Ret(o), exec(old).dom());
                 }
                 return Ok(Program { code })
@@ -266,6 +271,7 @@ pub fn compile(p: &ast::Program) -> (r: Result<Program, CompileErr>)
 Verification function
 */
 
+/// The simulation relation for this pass: every bound name's register holds its source value.
 spec fn env_agree(tab: Map<Name, Reg>, env: Map<Name, i64>, code: Seq<Instr>) -> bool {
     &&& tab.dom() =~= env.dom()
     &&& forall|x: Name| #[trigger]
@@ -273,69 +279,6 @@ spec fn env_agree(tab: Map<Name, Reg>, env: Map<Name, i64>, code: Seq<Instr>) ->
             &&& exec(code).contains_key(tab[x])
             &&& exec(code)[tab[x]] == env[x]
         }
-}
-
-spec fn no_return(s: Seq<Instr>) -> bool {
-    forall|i| 0 <= i < s.len() ==> !(s[i] is Ret)
-}
-
-/// Running a single non-`Ret` instruction is one step of `exec_stms`: it writes `dst`.
-proof fn lemma_exec_single(i: Instr, m: Map<Reg, i64>)
-    requires
-        !(i is Ret),
-    ensures
-        exec_stms(seq![i], m) == match i {
-            Instr::Move { dst, src } => m.insert(dst, src.eval(m)),
-            Instr::Binop { dst, op, lhs, rhs } => {
-                let a = lhs.eval(m);
-                let b = rhs.eval(m);
-                m.insert(
-                    dst,
-                    match op {
-                        Binop::Add => a.wrapping_add(b),
-                        Binop::Mul => a.wrapping_mul(b),
-                    },
-                )
-            },
-            Instr::Ret(_) => m,
-        },
-{
-    // The tail after the one instruction is empty, so the second unfolding hits the base case.
-    assert(seq![i].drop_first() =~= Seq::<Instr>::empty());
-    reveal_with_fuel(exec_stms, 2);
-}
-
-/// Well-formedness of a single instruction is just its operands being defined.
-proof fn lemma_wf_single(i: Instr, s: Set<Reg>)
-    ensures
-        Program::wf_instrs(seq![i], s) == match i {
-            Instr::Move { dst: _, src } => src.wf(s),
-            Instr::Binop { dst: _, op: _, lhs, rhs } => lhs.wf(s) && rhs.wf(s),
-            Instr::Ret(o) => o.wf(s),
-        },
-{
-    assert(seq![i].drop_first() =~= Seq::<Instr>::empty());
-    reveal_with_fuel(Program::wf_instrs, 2);
-}
-
-/// `wf_instrs(code, Set::empty())` checks against `exec(..)` started from the empty map.
-proof fn lemma_empty_dom()
-    ensures
-        Map::<Reg, i64>::empty().dom() == Set::<Reg>::empty(),
-{
-    assert(Map::<Reg, i64>::empty().dom() =~= Set::<Reg>::empty());
-}
-
-proof fn lemma_ast_step(p: Seq<Statement>, i: int, env: Map<Name, i64>)
-    requires
-        0 <= i < p.len(),
-        p[i] matches Statement::Decl(dec),
-    ensures
-        p[i] matches Statement::Decl(dec) ==> ast::Program::eval_stms(p.skip(i), env)
-            == ast::Program::eval_stms(p.skip(i + 1), env.insert(dec.name, dec.rhs.eval(env))),
-{
-    assert(p.skip(i).first() == p[i]);
-    assert(p.skip(i).drop_first() == p.skip(i + 1));
 }
 
 } // verus!

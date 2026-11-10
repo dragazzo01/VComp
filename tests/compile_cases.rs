@@ -7,9 +7,12 @@
 //! The harness goes through `driver::compile_source`, the same entry point as the CLI.
 //!
 //! For successful cases the compiled program is executed on a test-only three-address
-//! interpreter and also cross-checked against direct evaluation of the source program. These interpreters
-//! use `i128` with checked arithmetic to approximate mathematical integers;
-//! a case whose values exceed `i128` fails rather than silently wrapping.
+//! interpreter and also cross-checked against direct evaluation of the source program. Both
+//! interpreters mirror the Verus specs (`ir::ast` `eval`, `ir::tempasm` `step`/`eval`): values are
+//! `i64` and arithmetic wraps on overflow. They are stricter than the specs in one way: reading
+//! an undefined variable or register, or falling off the end without `ret`, is reported as an
+//! error, where the specs would return an unspecified value or 0. Well-formed programs never
+//! do either.
 use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -25,7 +28,7 @@ use vcomp::ir::tempasm::{Binop, Instr, Operand, Program};
 //use vstd::rwlock::RwLockToks::State;
 
 enum Expect {
-    Value(i128),
+    Value(i64),
     Error,
 }
 
@@ -44,22 +47,22 @@ fn read_expect(path: &Path, src: &str) -> Expect {
     }
 }
 
-fn eval(e: &Expr, env: &HashMap<Name, i128>) -> Option<i128> {
+fn eval(e: &Expr, env: &HashMap<Name, i64>) -> Option<i64> {
     match e {
-        Expr::Const(n) => Some(*n as i128),
+        Expr::Const(n) => Some(*n),
         Expr::Var(x) => env.get(x).copied(),
         Expr::Binop(a, op, b) => {
             let a = eval(a, env)?;
             let b = eval(b, env)?;
-            match op {
-                ASTBinop::Add => a.checked_add(b),
-                ASTBinop::Mul => a.checked_mul(b),
-            }
+            Some(match op {
+                ASTBinop::Add => a.wrapping_add(b),
+                ASTBinop::Mul => a.wrapping_mul(b),
+            })
         }
     }
 }
 
-fn eval_program(p: &ASTProgram) -> Option<i128> {
+fn eval_program(p: &ASTProgram) -> Option<i64> {
     let mut env = HashMap::new();
     for s in &p.stmts {
         match s {
@@ -75,15 +78,15 @@ fn eval_program(p: &ASTProgram) -> Option<i128> {
     None
 }
 
-fn get(operand: &Operand, regs: &HashMap<u64, i128>) -> Result<i128, String> {
+fn get(operand: &Operand, regs: &HashMap<u64, i64>) -> Result<i64, String> {
     match operand {
-        Operand::Imm(i) => Ok(*i as i128),
+        Operand::Imm(i) => Ok(*i),
         Operand::Temp(t) => regs.get(t).copied().ok_or(format!("r{t} is not defined")),
     }
 }
 
-fn run(p: &Program) -> Result<i128, String> {
-    let mut regs: HashMap<u64, i128> = HashMap::new();
+fn run(p: &Program) -> Result<i64, String> {
+    let mut regs: HashMap<u64, i64> = HashMap::new();
     for instr in p.code.iter() {
         match instr {
             Instr::Move { dst, src } => {
@@ -94,10 +97,9 @@ fn run(p: &Program) -> Result<i128, String> {
                 let a = get(lhs, &regs)?;
                 let b = get(rhs, &regs)?;
                 let v = match op {
-                    Binop::Add => a.checked_add(b),
-                    Binop::Mul => a.checked_mul(b),
-                }
-                .ok_or("underflow/overflow detected")?;
+                    Binop::Add => a.wrapping_add(b),
+                    Binop::Mul => a.wrapping_mul(b),
+                };
                 regs.insert(*dst, v);
             }
             Instr::Ret(r) => {
