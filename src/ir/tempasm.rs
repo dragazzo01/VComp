@@ -24,7 +24,7 @@ impl Operand {
     pub open spec fn eval(&self, env: Map<Reg, i64>) -> i64 {
         match self {
             Self::Imm(i) => *i,
-            Self::Temp(t) => env[*t],
+            Self::Temp(t) => env.get(*t).unwrap_or(0),
         }
     }
 }

@@ -34,7 +34,7 @@ impl Expr {
     {
         match self {
             Expr::Const(n) => *n,
-            Expr::Var(x) => env[*x],
+            Expr::Var(x) => env.get(*x).unwrap_or(0),
             Expr::Binop(a, op, b) => {
                 let a = a.eval(env);
                 let b = b.eval(env);
