@@ -159,6 +159,7 @@ fn compile_expr(
             let (da, n1) = compile_expr(a, tab, next, out, Ghost(env))?;
             let ghost after_a = out@;
             let (db, n2) = compile_expr(b, tab, n1, out, Ghost(env))?;
+            let ghost after_b = out@;
             if n2 == Reg::MAX {
                 return Err(CompileErr::TooManyRegs);
             }
@@ -176,10 +177,10 @@ fn compile_expr(
                     rhs: Operand::Temp(db),
                 },
             };
-            let ghost old_out = out@;
+            
             out.push(i);
             proof {
-                lemma_push(old_out, i);
+                lemma_push(after_b, i);
                 // `da` was defined by `a`'s code, and `b`'s code never deletes registers.
                 assert(exec(after_a).contains_key(da));
             }
