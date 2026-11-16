@@ -24,7 +24,7 @@ use vcomp::frontend::lexer::lex;
 use vcomp::frontend::parser::parse;
 use vcomp::ir::ast::{Binop as ASTBinop, Expr, Program as ASTProgram, Statement};
 use vcomp::ir::name::Name;
-use vcomp::ir::tempasm::{Binop, Instr, Operand, Program};
+use vcomp::ir::tempasm::{Binop, Instr, Operand, Program, Terminator};
 //use vstd::rwlock::RwLockToks::State;
 
 enum Expect {
@@ -87,7 +87,7 @@ fn get(operand: &Operand, regs: &HashMap<u64, i64>) -> Result<i64, String> {
 
 fn run(p: &Program) -> Result<i64, String> {
     let mut regs: HashMap<u64, i64> = HashMap::new();
-    for instr in p.code.iter() {
+    for instr in p.blocks.instrs.iter() {
         match instr {
             Instr::Move { dst, src } => {
                 let v = get(src, &regs)?;
@@ -102,12 +102,11 @@ fn run(p: &Program) -> Result<i64, String> {
                 };
                 regs.insert(*dst, v);
             }
-            Instr::Ret(r) => {
-                return get(r, &regs);
-            }
         };
     }
-    Err("No return statement".to_string())
+    match &p.blocks.term {
+        Terminator::Ret(r) => get(r, &regs),
+    }
 }
 
 fn check(path: &Path) -> Result<(), String> {

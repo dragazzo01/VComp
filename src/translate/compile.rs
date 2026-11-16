@@ -105,7 +105,6 @@ fn compile_expr(
     requires
         forall|x: Name| #[trigger] tab@.contains_key(x) ==> tab@[x] < next,
         env_agree(tab@, env, old(out)@),  // we match the source program up to this point
-        no_return(old(out)@),  // we don't have any returns in the instruction stream
         wf_instrs(
             old(out)@,
             Set::empty(),
@@ -113,27 +112,29 @@ fn compile_expr(
 
     ensures
         res matches (Ok((reg, new_next))) ==> {
+            // needed to make sure registers are always valid
             &&& next <= new_next && reg
-                < new_next  // needed to make sure registers are always valid
+                < new_next  
             &&& wf_instrs(final(out)@, Set::empty())
-            &&& no_return(
-                final(out)@,
-            )  // we never insert a return into the instruction stream
+            // we do infact create that register
             &&& exec(final(out)@).contains_key(
                 reg,
-            )  // we do infact create that register
+            )
+            // we correctly compute the result
             &&& exec(final(out)@)[reg] == e.eval(
                 env,
-            )  // we correctly compute the result
+            )
+            // we match the source program up to this point
             &&& env_agree(
                 tab@,
                 env,
                 final(out)@,
-            )  // we match the source program up to this point
+            )
+            // we don't delete any registers
             &&& forall|i: Reg| #[trigger]
                 exec(old(out)@).contains_key(i) ==> exec(final(out)@).contains_key(
                     i,
-                )  // we don't delete any registers
+                )
             &&& forall|i: Reg| i < next ==> exec(final(out)@)[i] == exec(old(out)@)[i]
         },
     decreases e,
@@ -226,7 +227,6 @@ pub fn compile(p: &ast::Program) -> (r: Result<Program, CompileErr>)
             p@.last() is Return,  // just to make it so that verus doesn't reason about outside this loop
             forall|x: Name| #[trigger] tab@.contains_key(x) ==> tab@[x] < next,
             env_agree(tab@, env, code@),
-            no_return(code@),
             p.eval() == ast::eval_stms(p@.skip(i as int), env),
             wf_instrs(code@, Set::empty()),
         decreases p.stmts.len() - i,
@@ -248,19 +248,11 @@ pub fn compile(p: &ast::Program) -> (r: Result<Program, CompileErr>)
             },
             ast::Statement::Return(r) => {
                 let (d, _) = compile_expr(r, &tab, next, &mut code, Ghost(env))?;
-                let ghost old = code@;
-                let o = Operand::Temp(d);
-                code.push(Instr::Ret(o));
-                assert(r.eval(env) == eval_stms(code@, Map::empty())) by {
-                    eval_lemma(old, o, Map::empty());
-                };
                 proof {
-                    assert(code@ =~= old + seq![Instr::Ret(o)]);
+                    lemma_defined(code@, Map::empty());
                     lemma_empty_dom();
-                    wf_compose_lemma(old, seq![Instr::Ret(o)], Map::empty());
-                    lemma_wf_single(Instr::Ret(o), exec(old).dom());
                 }
-                return Ok(Program { code })
+                return Ok(Program { blocks: BasicBlock { instrs: code, term: Terminator::Ret(Operand::Temp(d)) } })
             },
         }
     }

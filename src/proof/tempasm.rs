@@ -6,34 +6,13 @@ use vstd::prelude::*;
 
 verus! {
 
-/// The registers after running `p` from `regs`, stopping at the first `Ret`.
-pub open spec fn exec_stms(p: Seq<Instr>, regs: Map<Reg, i64>) -> Map<Reg, i64>
-    decreases p.len(),
-{
-    if p.len() == 0 {
-        regs
-    } else {
-        match p.first() {
-            Instr::Ret(_) => regs,
-            _ => exec_stms(p.drop_first(), step(p.first(), regs)),
-        }
-    }
-}
-
-/// The registers after running `p` from an empty register file.
+/// The registers after running `p` from an empty register file (see `ir::tempasm::exec_stms`).
 pub open spec fn exec(p: Seq<Instr>) -> Map<Reg, i64> {
     exec_stms(p, Map::empty())
 }
 
-/// `s` is straight-line code with no `Ret` in it.
-pub open spec fn no_return(s: Seq<Instr>) -> bool {
-    forall|i| 0 <= i < s.len() ==> !(s[i] is Ret)
-}
-
 /// Running `a + b` is running `a`, then `b`.
 pub proof fn compose_lemma(a: Seq<Instr>, b: Seq<Instr>, m: Map<Reg, i64>)
-    requires
-        no_return(a),
     ensures
         exec_stms(a + b, m) =~= exec_stms(b, exec_stms(a, m)),
     decreases a.len(),
@@ -47,8 +26,6 @@ pub proof fn compose_lemma(a: Seq<Instr>, b: Seq<Instr>, m: Map<Reg, i64>)
 /// Well-formedness splits over `a + b` the same way `exec_stms` does: `b` is checked
 /// against the registers defined after running `a`, which are exactly `exec_stms(a, m).dom()`.
 pub proof fn wf_compose_lemma(a: Seq<Instr>, b: Seq<Instr>, m: Map<Reg, i64>)
-    requires
-        no_return(a),
     ensures
         wf_instrs(a + b, m.dom()) == (wf_instrs(a, m.dom())
             && wf_instrs(b, exec_stms(a, m).dom())),
@@ -62,30 +39,29 @@ pub proof fn wf_compose_lemma(a: Seq<Instr>, b: Seq<Instr>, m: Map<Reg, i64>)
             Instr::Move { dst, .. } | Instr::Binop { dst, .. } => {
                 assert(step(a.first(), m).dom() =~= m.dom().insert(dst));
             },
-            Instr::Ret(_) => {},
         }
         wf_compose_lemma(a.drop_first(), b, step(a.first(), m));
     }
 }
 
-/// `eval` of straight-line code followed by `ret e` is `e` read from the registers `exec` gives.
-pub proof fn eval_lemma(a: Seq<Instr>, e: Operand, m: Map<Reg, i64>)
-    requires
-        no_return(a),
+/// Typechecking tracks `exec_stms`: the registers `defined` after `p` are the ones it writes.
+pub proof fn lemma_defined(p: Seq<Instr>, m: Map<Reg, i64>)
     ensures
-        eval_stms(a.push(Instr::Ret(e)), m) == e.eval(exec_stms(a, m)),
-    decreases a.len(),
+        defined(p, m.dom()) == exec_stms(p, m).dom(),
+    decreases p.len(),
 {
-    if a.len() > 0 {
-        assert(a.push(Instr::Ret(e)).drop_first() =~= a.drop_first().push(Instr::Ret(e)));
-        eval_lemma(a.drop_first(), e, step(a.first(), m));
+    if p.len() > 0 {
+        match p.first() {
+            Instr::Move { dst, .. } | Instr::Binop { dst, .. } => {
+                assert(step(p.first(), m).dom() =~= m.dom().insert(dst));
+            },
+        }
+        lemma_defined(p.drop_first(), step(p.first(), m));
     }
 }
 
-/// Running a single non-`Ret` instruction is one `step`.
+/// Running a single instruction is one `step`.
 pub proof fn lemma_exec_single(i: Instr, m: Map<Reg, i64>)
-    requires
-        !(i is Ret),
     ensures
         exec_stms(seq![i], m) == step(i, m),
 {
@@ -100,7 +76,6 @@ pub proof fn lemma_wf_single(i: Instr, s: Set<Reg>)
         wf_instrs(seq![i], s) == match i {
             Instr::Move { dst: _, src } => src.wf(s),
             Instr::Binop { dst: _, op: _, lhs, rhs } => lhs.wf(s) && rhs.wf(s),
-            Instr::Ret(o) => o.wf(s),
         },
 {
     assert(seq![i].drop_first() =~= Seq::<Instr>::empty());
