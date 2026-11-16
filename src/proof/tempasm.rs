@@ -23,12 +23,10 @@ pub proof fn compose_lemma(a: Seq<Instr>, b: Seq<Instr>, m: Map<Reg, i64>)
     }
 }
 
-/// Well-formedness splits over `a + b` the same way `exec_stms` does: `b` is checked
-/// against the registers defined after running `a`, which are exactly `exec_stms(a, m).dom()`.
-pub proof fn wf_compose_lemma(a: Seq<Instr>, b: Seq<Instr>, m: Map<Reg, i64>)
+/// Well-formedness splits over `a + b`: `b` is checked against the registers `defined` after `a`.
+pub proof fn wf_compose_lemma(a: Seq<Instr>, b: Seq<Instr>, env: Set<Reg>)
     ensures
-        wf_instrs(a + b, m.dom()) == (wf_instrs(a, m.dom())
-            && wf_instrs(b, exec_stms(a, m).dom())),
+        wf_instrs(a + b, env) == (wf_instrs(a, env) && wf_instrs(b, defined(a, env))),
     decreases a.len(),
 {
     if a.len() == 0 {
@@ -37,10 +35,9 @@ pub proof fn wf_compose_lemma(a: Seq<Instr>, b: Seq<Instr>, m: Map<Reg, i64>)
         assert((a + b).drop_first() =~= a.drop_first() + b);
         match a.first() {
             Instr::Move { dst, .. } | Instr::Binop { dst, .. } => {
-                assert(step(a.first(), m).dom() =~= m.dom().insert(dst));
+                wf_compose_lemma(a.drop_first(), b, env.insert(dst));
             },
         }
-        wf_compose_lemma(a.drop_first(), b, step(a.first(), m));
     }
 }
 
@@ -88,6 +85,27 @@ pub proof fn lemma_empty_dom()
         Map::<Reg, i64>::empty().dom() == Set::<Reg>::empty(),
 {
     assert(Map::<Reg, i64>::empty().dom() =~= Set::<Reg>::empty());
+}
+
+/// Appending one instruction to code run from the empty register file: it runs as one more
+/// `step`, and it is well-formed when its operands read registers the code already wrote.
+pub proof fn lemma_push(code: Seq<Instr>, i: Instr)
+    ensures
+        exec(code.push(i)) == step(i, exec(code)),
+        wf_instrs(code.push(i), Set::empty()) == (wf_instrs(code, Set::empty()) && match i {
+            Instr::Move { dst: _, src } => src.wf(exec(code).dom()),
+            Instr::Binop { dst: _, op: _, lhs, rhs } => lhs.wf(exec(code).dom()) && rhs.wf(
+                exec(code).dom(),
+            ),
+        }),
+{
+    assert(code.push(i) =~= code + seq![i]);
+    compose_lemma(code, seq![i], Map::empty());
+    lemma_exec_single(i, exec(code));
+    wf_compose_lemma(code, seq![i], Set::empty());
+    lemma_wf_single(i, defined(code, Set::empty()));
+    lemma_defined(code, Map::empty());
+    lemma_empty_dom();
 }
 
 } // verus!

@@ -146,16 +146,8 @@ fn compile_expr(
             }
             let i = Instr::Move { dst: next, src: Operand::Imm(*n) };
             out.push(i);
-            assert(exec(out@) =~= exec(old(out)@).insert(next, *n)) by {
-                assert(out@ =~= old(out)@ + seq![i]);
-                lemma_exec_single(i, exec(old(out)@));
-                compose_lemma(old(out)@, seq![i], Map::empty());
-            };
             proof {
-                assert(out@ =~= old(out)@ + seq![i]);
-                lemma_empty_dom();
-                wf_compose_lemma(old(out)@, seq![i], Map::empty());
-                lemma_wf_single(i, exec(old(out)@).dom());
+                lemma_push(old(out)@, i);
             }
             Ok((next, next + 1))
         },
@@ -185,23 +177,11 @@ fn compile_expr(
                 },
             };
             let ghost old_out = out@;
-            let ghost v = match op {
-                ast::Binop::Add => exec(old_out)[da].wrapping_add(exec(old_out)[db]),
-                ast::Binop::Mul => exec(old_out)[da].wrapping_mul(exec(old_out)[db]),
-            };
             out.push(i);
-            assert(exec(out@) =~= exec(old_out).insert(n2, v)) by {
-                assert(out@ =~= old_out + seq![i]);
-                lemma_exec_single(i, exec(old_out));
-                compose_lemma(old_out, seq![i], Map::empty());
-            };
             proof {
+                lemma_push(old_out, i);
                 // `da` was defined by `a`'s code, and `b`'s code never deletes registers.
                 assert(exec(after_a).contains_key(da));
-                assert(out@ =~= old_out + seq![i]);
-                lemma_empty_dom();
-                wf_compose_lemma(old_out, seq![i], Map::empty());
-                lemma_wf_single(i, exec(old_out).dom());
             }
             Ok((n2, n2 + 1))
         },
