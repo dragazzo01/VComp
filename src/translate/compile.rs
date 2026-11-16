@@ -104,7 +104,7 @@ fn compile_expr(
 ) -> (res: Result<(Reg, Reg), CompileErr>)
     requires
         forall|x: Name| #[trigger] tab@.contains_key(x) ==> tab@[x] < next,
-        env_agree(tab@, env, old(out)@),  // we match the source program up to this point
+        env_agree(tab@, env, exec(old(out)@)),  // we match the source program up to this point
         wf_instrs(
             old(out)@,
             Set::empty(),
@@ -112,6 +112,7 @@ fn compile_expr(
 
     ensures
         res matches (Ok((reg, new_next))) ==> {
+            let new = final(out)@.skip(old(out)@.len() as int);
             // needed to make sure registers are always valid
             &&& next <= new_next && reg
                 < new_next  
@@ -128,7 +129,7 @@ fn compile_expr(
             &&& env_agree(
                 tab@,
                 env,
-                final(out)@,
+                exec(final(out)@),
             )
             // we don't delete any registers
             &&& forall|i: Reg| #[trigger]
@@ -207,7 +208,7 @@ pub fn compile(p: &ast::Program) -> (r: Result<Program, CompileErr>)
             i < p.stmts.len(),
             p@.last() is Return,  // just to make it so that verus doesn't reason about outside this loop
             forall|x: Name| #[trigger] tab@.contains_key(x) ==> tab@[x] < next,
-            env_agree(tab@, env, code@),
+            env_agree(tab@, env, exec(code@)),
             p.eval() == ast::eval_stms(p@.skip(i as int), env),
             wf_instrs(code@, Set::empty()),
         decreases p.stmts.len() - i,
@@ -245,12 +246,12 @@ Verification function
 */
 
 /// The simulation relation for this pass: every bound name's register holds its source value.
-spec fn env_agree(tab: Map<Name, Reg>, env: Map<Name, i64>, code: Seq<Instr>) -> bool {
+spec fn env_agree(tab: Map<Name, Reg>, env: Map<Name, i64>, regs: Map<Reg, i64>) -> bool {
     &&& tab.dom() =~= env.dom()
     &&& forall|x: Name| #[trigger]
         tab.contains_key(x) ==> {
-            &&& exec(code).contains_key(tab[x])
-            &&& exec(code)[tab[x]] == env[x]
+            &&& regs.contains_key(tab[x])
+            &&& regs[tab[x]] == env[x]
         }
 }
 
