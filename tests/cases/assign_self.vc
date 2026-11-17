@@ -1,0 +1,5 @@
+// The right-hand side reads the old value.
+// expect: 7
+let mut x = 3;
+x = x + 4;
+return x;

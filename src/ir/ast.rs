@@ -1,5 +1,5 @@
-//! Source AST: a program is a sequence of `let` statements followed by `return e;`.
-//!
+//! Source AST: a program is a sequence of `let` and assignment statements followed by
+//! `return e;`. Well-formed programs declare each name once and only assign `mut` variables.
 use super::name::Name;
 use vstd::prelude::*;
 
@@ -58,28 +58,33 @@ pub struct Declaration {
 #[derive(Debug, PartialEq, Eq)]
 pub enum Statement {
     Decl(Declaration),
+    Assign(Name, Expr),
     Return(Expr),
 }
 
 impl Statement {
-    pub open spec fn wf(&self, env: Set<Name>) -> bool {
+    /// `env` maps each name in scope to whether it was declared `mut`.
+    pub open spec fn wf(&self, env: Map<Name, bool>) -> bool {
         match self {
-            Self::Decl(d) => d.rhs.wf(env),
-            Self::Return(r) => r.wf(env),
+            // Every name is declared at most once (no shadowing).
+            Self::Decl(d) => !env.contains_key(d.name) && d.rhs.wf(env.dom()),
+            // Only `mut` variables can be assigned.
+            Self::Assign(x, e) => env.contains_key(*x) && env[*x] && e.wf(env.dom()),
+            Self::Return(r) => r.wf(env.dom()),
         }
     }
 }
 
-pub open spec fn wf_stms(s: Seq<Statement>, env: Set<Name>) -> bool
+pub open spec fn wf_stms(s: Seq<Statement>, env: Map<Name, bool>) -> bool
     decreases s.len(),
 {
     if s.len() == 0 {
         true
     } else {
-        let statement = s.first();
-        statement.wf(env) && match s.first() {
-            Statement::Decl(d) => { wf_stms(s.drop_first(), env.insert(d.name)) },
-            Statement::Return(r) => { s.len() == 1 },
+        s.first().wf(env) && match s.first() {
+            Statement::Decl(d) => wf_stms(s.drop_first(), env.insert(d.name, d.mutable)),
+            Statement::Assign(..) => wf_stms(s.drop_first(), env),
+            Statement::Return(..) => s.len() == 1,
         }
     }
 }
@@ -94,6 +99,10 @@ pub open spec fn eval_stms(p: Seq<Statement>, env: Map<Name, i64>) -> i64
             Statement::Decl(d) => {
                 let v = d.rhs.eval(env);
                 eval_stms(p.drop_first(), env.insert(d.name, v))
+            },
+            Statement::Assign(x, e) => {
+                let v = e.eval(env);
+                eval_stms(p.drop_first(), env.insert(x, v))
             },
             Statement::Return(r) => { r.eval(env) },
         }
@@ -118,7 +127,7 @@ impl Program {
     pub open spec fn wf(&self) -> bool {
         &&& self@.len() >= 1
         &&& self@.last() is Return
-        &&& wf_stms(self@, Set::empty())
+        &&& wf_stms(self@, Map::empty())
     }
 
     pub open spec fn eval(&self) -> i64 {

@@ -3,6 +3,7 @@
 //! ```text
 //! program := stmt* 'return' expr ';'
 //! stmt    := 'let' 'mut'? IDENT '=' expr ';'
+//!          | IDENT '=' expr ';'
 //! expr    := expr '+' term | term
 //! term    := term '*' atom | atom
 //! atom    := INT | IDENT | '(' expr ')'
@@ -58,6 +59,13 @@ fn parse_expr(t: &[Token], i: usize) -> PResult<Expr> {
 }
 
 fn parse_stmt(t: &[Token], i: usize) -> PResult<Statement> {
+    if let Some(Token::Ident(x)) = t.get(i) {
+        // `x = e;`
+        let i = expect(t, i + 1, Token::Eq)?;
+        let (rhs, i) = parse_expr(t, i)?;
+        let i = expect(t, i, Token::Semi)?;
+        return Ok((Statement::Assign(*x, rhs), i));
+    }
     let mut i = expect(t, i, Token::Let)?;
     let mutable = t.get(i) == Some(&Token::Mut);
     if mutable {

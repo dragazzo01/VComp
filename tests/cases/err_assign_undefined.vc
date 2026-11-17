@@ -1,0 +1,3 @@
+// expect: error
+x = 1;
+return x;

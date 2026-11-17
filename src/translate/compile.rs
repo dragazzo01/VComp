@@ -114,8 +114,7 @@ fn compile_expr(
         res matches (Ok((reg, new_next))) ==> {
             let new = final(out)@.skip(old(out)@.len() as int);
             // needed to make sure registers are always valid
-            &&& next <= new_next && reg
-                < new_next  
+            &&& next <= new_next && reg < new_next  
             &&& wf_instrs(final(out)@, Set::empty())
             // we do infact create that register
             &&& exec(final(out)@).contains_key(
@@ -152,9 +151,10 @@ fn compile_expr(
             }
             Ok((next, next + 1))
         },
-        ast::Expr::Var(x) => match tab.lookup(*x) {
-            Some(r) => Ok((r, next)),
-            None => Err(CompileErr::Unbound(*x)),
+        ast::Expr::Var(x) => 
+            match tab.lookup(*x) {
+                Some(r) => Ok((r, next)),
+                None => Err(CompileErr::Unbound(*x)),
         },
         ast::Expr::Binop(a, op, b) => {
             let (da, n1) = compile_expr(a, tab, next, out, Ghost(env))?;
@@ -208,6 +208,10 @@ pub fn compile(p: &ast::Program) -> (r: Result<Program, CompileErr>)
             i < p.stmts.len(),
             p@.last() is Return,  // just to make it so that verus doesn't reason about outside this loop
             forall|x: Name| #[trigger] tab@.contains_key(x) ==> tab@[x] < next,
+            // Distinct names live in distinct registers, so writing one variable leaves the rest alone.
+            forall|a: Name, b: Name|
+                #[trigger] tab@.contains_key(a) && #[trigger] tab@.contains_key(b) && a != b
+                    ==> tab@[a] != tab@[b],
             env_agree(tab@, env, exec(code@)),
             p.eval() == ast::eval_stms(p@.skip(i as int), env),
             wf_instrs(code@, Set::empty()),
@@ -218,11 +222,40 @@ pub fn compile(p: &ast::Program) -> (r: Result<Program, CompileErr>)
         match s {
             ast::Statement::Decl(dec) => {
                 let (d, n) = compile_expr(&dec.rhs, &tab, next, &mut code, Ghost(env))?;
-                tab.bind(dec.name, d);
+                // If the rhs is a variable, `d` is that variable's register: copy it into a
+                // fresh one so the new name doesn't alias it (assignment would clobber both).
+                let (r, n) = if d < next {
+                    if n == Reg::MAX {
+                        return Err(CompileErr::TooManyRegs);
+                    }
+                    let instr = Instr::Move { dst: n, src: Operand::Temp(d) };
+                    proof {
+                        lemma_push(code@, instr);
+                    }
+                    code.push(instr);
+                    (n, n + 1)
+                } else {
+                    (d, n)
+                };
+                tab.bind(dec.name, r);
                 proof {
                     lemma_ast_step(p@, i as int, env);
                     env = env.insert(dec.name, dec.rhs.eval(env));
-
+                }
+                next = n;
+                i += 1;
+            },
+            ast::Statement::Assign(x, e) => {
+                let (d, n) = compile_expr(e, &tab, next, &mut code, Ghost(env))?;
+                let dst = tab.lookup(*x).ok_or(CompileErr::Unbound(*x))?;
+                let instr = Instr::Move { dst, src: Operand::Temp(d) };
+                proof {
+                    lemma_ast_step(p@, i as int, env);
+                    lemma_push(code@, instr);
+                }
+                code.push(instr);
+                proof {
+                    env = env.insert(*x, e.eval(env));
                 }
                 next = n;
                 i += 1;

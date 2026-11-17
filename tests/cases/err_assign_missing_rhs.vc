@@ -1,0 +1,4 @@
+// expect: error
+let mut x = 1;
+x = ;
+return x;

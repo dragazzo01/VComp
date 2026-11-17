@@ -70,6 +70,10 @@ fn eval_program(p: &ASTProgram) -> Option<i64> {
                 let v = eval(&d.rhs, &env)?;
                 env.insert(d.name, v);
             }
+            Statement::Assign(x, e) => {
+                let v = eval(e, &env)?;
+                env.insert(*x, v);
+            }
             Statement::Return(r) => {
                 return eval(r, &env);
             }

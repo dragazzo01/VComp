@@ -1,0 +1,6 @@
+// `let y = x` copies, so assigning `x` afterwards leaves `y` alone.
+// expect: 1
+let mut x = 1;
+let y = x;
+x = 2;
+return y;
