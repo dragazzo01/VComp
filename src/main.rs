@@ -48,6 +48,18 @@ fn main() -> ExitCode {
                     eprintln!("{path}: error: use of undefined variable `{name}`");
                     return ExitCode::FAILURE;
                 }
+                CompileError::AssignToImmutable(name) => {
+                    eprintln!("{path}: error: cannot assign to `{name}`: it was not declared `mut`");
+                    return ExitCode::FAILURE;
+                }
+                CompileError::Redeclared(name) => {
+                    eprintln!("{path}: error: `{name}` is declared more than once");
+                    return ExitCode::FAILURE;
+                }
+                CompileError::NoReturn => {
+                    eprintln!("{path}: error: program must end with a single `return`");
+                    return ExitCode::FAILURE;
+                }
                 CompileError::TooManyRegs => {
                     eprintln!("{path}: error: program needs too many registers");
                     return ExitCode::FAILURE;

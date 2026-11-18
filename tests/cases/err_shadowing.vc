@@ -1,0 +1,6 @@
+// Redeclaring a name is rejected (shadowing is not supported).
+// expect: error
+let x = 5;
+let x = x + 1;
+let x = x * 2;
+return x;

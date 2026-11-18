@@ -2,7 +2,7 @@
 //!
 //! Each file states its expected outcome on a line of the form
 //!   `// expect: <integer>`  — compiles, and the program returns that value
-//!   `// expect: error`      — rejected (lex, parse, or undefined-variable error)
+//!   `// expect: error`      — rejected (lex, parse, or typecheck error)
 //!
 //! The harness goes through `driver::compile_source`, the same entry point as the CLI.
 //!
@@ -118,7 +118,14 @@ fn check(path: &Path) -> Result<(), String> {
     let (want, program) = match (read_expect(path, &src), compile_source(src.as_bytes())) {
         (
             Expect::Error,
-            Err(CompileError::Lex(_) | CompileError::Parse { .. } | CompileError::Unbound(_)),
+            Err(
+                CompileError::Lex(_)
+                | CompileError::Parse { .. }
+                | CompileError::Unbound(_)
+                | CompileError::AssignToImmutable(_)
+                | CompileError::Redeclared(_)
+                | CompileError::NoReturn,
+            ),
         ) => return Ok(()),
         (_, Err(CompileError::TooManyRegs)) => return Err("ran out of registers".into()),
         (Expect::Error, Ok(p)) => return Err(format!("expected an error, but it compiled:\n{p}")),
@@ -130,6 +137,15 @@ fn check(path: &Path) -> Result<(), String> {
         }
         (Expect::Value(_), Err(CompileError::Unbound(name))) => {
             return Err(format!("undefined variable `{name}`"))
+        }
+        (Expect::Value(_), Err(CompileError::AssignToImmutable(name))) => {
+            return Err(format!("assignment to non-`mut` `{name}`"))
+        }
+        (Expect::Value(_), Err(CompileError::Redeclared(name))) => {
+            return Err(format!("`{name}` declared twice"))
+        }
+        (Expect::Value(_), Err(CompileError::NoReturn)) => {
+            return Err("no single trailing `return`".into())
         }
         (Expect::Value(v), Ok(p)) => (v, p),
     };

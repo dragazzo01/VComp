@@ -63,28 +63,33 @@ pub enum Statement {
 }
 
 impl Statement {
-    /// `env` maps each name in scope to whether it was declared `mut`.
-    pub open spec fn wf(&self, env: Map<Name, bool>) -> bool {
+    /// `env` is `(immutable names in scope, mutable names in scope)`.
+    pub open spec fn wf(&self, env: (Set<Name>, Set<Name>)) -> bool {
         match self {
             // Every name is declared at most once (no shadowing).
-            Self::Decl(d) => !env.contains_key(d.name) && d.rhs.wf(env.dom()),
+            Self::Decl(d) =>
+            !env.0.contains(d.name) &&
+            !env.1.contains(d.name) &&
+            d.rhs.wf(env.0.union(env.1)),
             // Only `mut` variables can be assigned.
-            Self::Assign(x, e) => env.contains_key(*x) && env[*x] && e.wf(env.dom()),
-            Self::Return(r) => r.wf(env.dom()),
+            Self::Assign(x, e) => env.1.contains(*x) && e.wf(env.0.union(env.1)),
+            Self::Return(r) => r.wf(env.0.union(env.1)),
         }
     }
 }
 
-pub open spec fn wf_stms(s: Seq<Statement>, env: Map<Name, bool>) -> bool
+pub open spec fn wf_stms(s: Seq<Statement>, env: (Set<Name>, Set<Name>)) -> bool
     decreases s.len(),
 {
     if s.len() == 0 {
         true
     } else {
         s.first().wf(env) && match s.first() {
-            Statement::Decl(d) => wf_stms(s.drop_first(), env.insert(d.name, d.mutable)),
+            Statement::Decl( Declaration { mutable: true, name, .. }) => wf_stms(s.drop_first(), (env.0, env.1.insert(name))),
+            Statement::Decl( Declaration { mutable: false, name, .. }) => wf_stms(s.drop_first(), (env.0.insert(name), env.1)),
             Statement::Assign(..) => wf_stms(s.drop_first(), env),
-            Statement::Return(..) => s.len() == 1,
+            // Program shape (`return` only at the end) is checked in `Program::wf`.
+            Statement::Return(..) => wf_stms(s.drop_first(), env),
         }
     }
 }
@@ -127,7 +132,8 @@ impl Program {
     pub open spec fn wf(&self) -> bool {
         &&& self@.len() >= 1
         &&& self@.last() is Return
-        &&& wf_stms(self@, Map::empty())
+        &&& forall|j: int| 0 <= j < self@.len() - 1 ==> !(#[trigger] self@[j] is Return)
+        &&& wf_stms(self@, (Set::empty(), Set::empty()))
     }
 
     pub open spec fn eval(&self) -> i64 {

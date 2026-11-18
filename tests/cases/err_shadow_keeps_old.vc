@@ -1,0 +1,6 @@
+// Redeclaring a name is rejected, even when the old value is no longer used.
+// expect: error
+let x = 3;
+let y = x * 4;
+let x = 1;
+return y + x;
