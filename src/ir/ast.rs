@@ -62,9 +62,11 @@ pub enum Statement {
     Return(Expr),
 }
 
+/// The names in scope: `(immutable, mutable)`.
+pub type Scope = (Set<Name>, Set<Name>);
+
 impl Statement {
-    /// `env` is `(immutable names in scope, mutable names in scope)`.
-    pub open spec fn wf(&self, env: (Set<Name>, Set<Name>)) -> bool {
+    pub open spec fn wf(self, env: Scope) -> bool {
         match self {
             // Every name is declared at most once (no shadowing).
             Self::Decl(d) =>
@@ -72,46 +74,43 @@ impl Statement {
             !env.1.contains(d.name) &&
             d.rhs.wf(env.0.union(env.1)),
             // Only `mut` variables can be assigned.
-            Self::Assign(x, e) => env.1.contains(*x) && e.wf(env.0.union(env.1)),
+            Self::Assign(x, e) => env.1.contains(x) && e.wf(env.0.union(env.1)),
             Self::Return(r) => r.wf(env.0.union(env.1)),
         }
     }
-}
 
-pub open spec fn wf_stms(s: Seq<Statement>, env: (Set<Name>, Set<Name>)) -> bool
-    decreases s.len(),
-{
-    if s.len() == 0 {
-        true
-    } else {
-        s.first().wf(env) && match s.first() {
-            Statement::Decl( Declaration { mutable: true, name, .. }) => wf_stms(s.drop_first(), (env.0, env.1.insert(name))),
-            Statement::Decl( Declaration { mutable: false, name, .. }) => wf_stms(s.drop_first(), (env.0.insert(name), env.1)),
-            Statement::Assign(..) => wf_stms(s.drop_first(), env),
-            // Program shape (`return` only at the end) is checked in `Program::wf`.
-            Statement::Return(..) => wf_stms(s.drop_first(), env),
+    /// The scope after this statement.
+    pub open spec fn declare(self, env: Scope) -> Scope {
+        match self {
+            Self::Decl(d) => if d.mutable { (env.0, env.1.insert(d.name)) } else { (env.0.insert(d.name), env.1) },
+            Self::Assign(..) | Self::Return(..) => env,
+        }
+    }
+
+    /// The variables after this statement. `return` doesn't change them: `Program::eval` reads it.
+    pub open spec fn step(self, env: Map<Name, i64>) -> Map<Name, i64> {
+        match self {
+            Self::Decl(d) => env.insert(d.name, d.rhs.eval(env)),
+            Self::Assign(x, e) => env.insert(x, e.eval(env)),
+            Self::Return(..) => env,
         }
     }
 }
 
-pub open spec fn eval_stms(p: Seq<Statement>, env: Map<Name, i64>) -> i64
-    decreases p.len(),
-{
-    if p.len() == 0 {
-        0
-    } else {
-        match p.first() {
-            Statement::Decl(d) => {
-                let v = d.rhs.eval(env);
-                eval_stms(p.drop_first(), env.insert(d.name, v))
-            },
-            Statement::Assign(x, e) => {
-                let v = e.eval(env);
-                eval_stms(p.drop_first(), env.insert(x, v))
-            },
-            Statement::Return(r) => { r.eval(env) },
-        }
-    }
+/// The scope after `p`, starting from `env`.
+pub open spec fn declared(p: Seq<Statement>, env: Scope) -> Scope {
+    p.fold_left(env, |sc: Scope, s: Statement| s.declare(sc))
+}
+
+/// Every statement is well-formed in the scope declared before it, starting from `env`.
+/// Program shape (`return` only at the end) is checked in `Program::wf`.
+pub open spec fn wf_stms(p: Seq<Statement>, env: Scope) -> bool {
+    forall|k: int| 0 <= k < p.len() ==> #[trigger] p[k].wf(declared(p.take(k), env))
+}
+
+/// The variables after running `p` from `env`.
+pub open spec fn exec_stms(p: Seq<Statement>, env: Map<Name, i64>) -> Map<Name, i64> {
+    p.fold_left(env, |m: Map<Name, i64>, s: Statement| s.step(m))
 }
 
 /// `stmts... return ret;`
@@ -136,10 +135,13 @@ impl Program {
         &&& wf_stms(self@, (Set::empty(), Set::empty()))
     }
 
+    /// The final `return`, evaluated after running everything before it.
     pub open spec fn eval(&self) -> i64 {
-        eval_stms(self@, Map::empty())
+        match self@.last() {
+            Statement::Return(r) => r.eval(exec_stms(self@.drop_last(), Map::empty())),
+            _ => 0,
+        }
     }
 }
 
-// spec functions
 } // verus!

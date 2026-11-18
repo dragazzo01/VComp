@@ -6,106 +6,54 @@ use vstd::prelude::*;
 
 verus! {
 
-/// The registers after running `p` from an empty register file (see `ir::tempasm::exec_stms`).
+/// The registers after running `p` from an empty register file.
 pub open spec fn exec(p: Seq<Instr>) -> Map<Reg, i64> {
-    exec_stms(p, Map::empty())
+    exec_instrs(p, Map::empty())
 }
 
-/// Running `a + b` is running `a`, then `b`.
-pub proof fn compose_lemma(a: Seq<Instr>, b: Seq<Instr>, m: Map<Reg, i64>)
+/// Appending an instruction: the registers and the defined set each take one more step,
+/// and the result is well-formed when the new instruction is, against what's defined so far.
+pub proof fn lemma_tempasm_push(p: Seq<Instr>, i: Instr, env: Set<Reg>, regs: Map<Reg, i64>)
     ensures
-        exec_stms(a + b, m) =~= exec_stms(b, exec_stms(a, m)),
-    decreases a.len(),
+        defined(p.push(i), env) == defined(p, env).insert(i.dst()),
+        exec_instrs(p.push(i), regs) == i.step(exec_instrs(p, regs)),
+        wf_instrs(p.push(i), env) == (wf_instrs(p, env) && i.wf(defined(p, env))),
 {
-    if a.len() > 0 {
-        assert((a + b).drop_first() =~= a.drop_first() + b);
-        compose_lemma(a.drop_first(), b, step(a.first(), m));
+    assert(p.push(i).drop_last() =~= p);
+    assert forall|k: int| 0 <= k <= p.len() implies #[trigger] p.push(i).take(k) == p.take(k) by {
+        assert(p.push(i).take(k) =~= p.take(k));
     }
-}
-
-/// Well-formedness splits over `a + b`: `b` is checked against the registers `defined` after `a`.
-pub proof fn wf_compose_lemma(a: Seq<Instr>, b: Seq<Instr>, env: Set<Reg>)
-    ensures
-        wf_instrs(a + b, env) == (wf_instrs(a, env) && wf_instrs(b, defined(a, env))),
-    decreases a.len(),
-{
-    if a.len() == 0 {
-        assert(a + b =~= b);
-    } else {
-        assert((a + b).drop_first() =~= a.drop_first() + b);
-        match a.first() {
-            Instr::Move { dst, .. } | Instr::Binop { dst, .. } => {
-                wf_compose_lemma(a.drop_first(), b, env.insert(dst));
-            },
+    assert(p.take(p.len() as int) =~= p);
+    if wf_instrs(p.push(i), env) {
+        assert(p.push(i)[p.len() as int].wf(defined(p.push(i).take(p.len() as int), env)));
+        assert forall|k: int| 0 <= k < p.len() implies #[trigger] p[k].wf(defined(p.take(k), env)) by {
+            assert(p.push(i)[k].wf(defined(p.push(i).take(k), env)));
         }
     }
 }
 
-/// Typechecking tracks `exec_stms`: the registers `defined` after `p` are the ones it writes.
-pub proof fn lemma_defined(p: Seq<Instr>, m: Map<Reg, i64>)
+/// Typechecking tracks execution: the registers `defined` after `p` are the ones it writes.
+pub proof fn lemma_tempasm_defined_dom(p: Seq<Instr>, regs: Map<Reg, i64>)
     ensures
-        defined(p, m.dom()) == exec_stms(p, m).dom(),
+        defined(p, regs.dom()) == exec_instrs(p, regs).dom(),
     decreases p.len(),
 {
     if p.len() > 0 {
-        match p.first() {
-            Instr::Move { dst, .. } | Instr::Binop { dst, .. } => {
-                assert(step(p.first(), m).dom() =~= m.dom().insert(dst));
-            },
-        }
-        lemma_defined(p.drop_first(), step(p.first(), m));
+        lemma_tempasm_defined_dom(p.drop_last(), regs);
+        assert(p.drop_last().push(p.last()) =~= p);
+        lemma_tempasm_push(p.drop_last(), p.last(), regs.dom(), regs);
+        assert(p.last().step(exec_instrs(p.drop_last(), regs)).dom()
+            =~= exec_instrs(p.drop_last(), regs).dom().insert(p.last().dst()));
     }
 }
 
-/// Running a single instruction is one `step`.
-pub proof fn lemma_exec_single(i: Instr, m: Map<Reg, i64>)
+/// From an empty register file, `defined` is exactly what `exec` writes.
+pub broadcast proof fn lemma_tempasm_defined_exec(p: Seq<Instr>)
     ensures
-        exec_stms(seq![i], m) == step(i, m),
+        #[trigger] defined(p, Set::empty()) == exec(p).dom(),
 {
-    // The tail after the one instruction is empty, so the second unfolding hits the base case.
-    assert(seq![i].drop_first() =~= Seq::<Instr>::empty());
-    reveal_with_fuel(exec_stms, 2);
-}
-
-/// Well-formedness of a single instruction is just its operands being defined.
-pub proof fn lemma_wf_single(i: Instr, s: Set<Reg>)
-    ensures
-        wf_instrs(seq![i], s) == match i {
-            Instr::Move { dst: _, src } => src.wf(s),
-            Instr::Binop { dst: _, op: _, lhs, rhs } => lhs.wf(s) && rhs.wf(s),
-        },
-{
-    assert(seq![i].drop_first() =~= Seq::<Instr>::empty());
-    reveal_with_fuel(wf_instrs, 2);
-}
-
-/// `wf_instrs(code, Set::empty())` checks against `exec(..)` started from the empty map.
-pub proof fn lemma_empty_dom()
-    ensures
-        Map::<Reg, i64>::empty().dom() == Set::<Reg>::empty(),
-{
+    lemma_tempasm_defined_dom(p, Map::empty());
     assert(Map::<Reg, i64>::empty().dom() =~= Set::<Reg>::empty());
-}
-
-/// Appending one instruction to code run from the empty register file: it runs as one more
-/// `step`, and it is well-formed when its operands read registers the code already wrote.
-pub proof fn lemma_push(code: Seq<Instr>, i: Instr)
-    ensures
-        exec(code.push(i)) == step(i, exec(code)),
-        wf_instrs(code.push(i), Set::empty()) == (wf_instrs(code, Set::empty()) && match i {
-            Instr::Move { dst: _, src } => src.wf(exec(code).dom()),
-            Instr::Binop { dst: _, op: _, lhs, rhs } => lhs.wf(exec(code).dom()) && rhs.wf(
-                exec(code).dom(),
-            ),
-        }),
-{
-    assert(code.push(i) =~= code + seq![i]);
-    compose_lemma(code, seq![i], Map::empty());
-    lemma_exec_single(i, exec(code));
-    wf_compose_lemma(code, seq![i], Set::empty());
-    lemma_wf_single(i, defined(code, Set::empty()));
-    lemma_defined(code, Map::empty());
-    lemma_empty_dom();
 }
 
 } // verus!

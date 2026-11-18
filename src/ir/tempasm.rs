@@ -51,52 +51,43 @@ pub enum Instr {
     Binop { dst: Reg, op: Binop, lhs: Operand, rhs: Operand },
 }
 
-pub open spec fn step(i: Instr, regs: Map<Reg, i64>) -> Map<Reg, i64> {
-    match i {
-        Instr::Move { dst, src } => regs.insert(dst, src.eval(regs)),
-        Instr::Binop { dst, op, lhs, rhs } => regs.insert(dst, op.apply(lhs.eval(regs), rhs.eval(regs))),
+impl Instr {
+    /// The register this instruction writes.
+    pub open spec fn dst(self) -> Reg {
+        match self {
+            Instr::Move { dst, .. } | Instr::Binop { dst, .. } => dst,
+        }
+    }
+
+    /// Every operand reads a register in `env`.
+    pub open spec fn wf(self, env: Set<Reg>) -> bool {
+        match self {
+            Instr::Move { src, .. } => src.wf(env),
+            Instr::Binop { lhs, rhs, .. } => lhs.wf(env) && rhs.wf(env),
+        }
+    }
+
+    pub open spec fn step(self, regs: Map<Reg, i64>) -> Map<Reg, i64> {
+        match self {
+            Instr::Move { dst, src } => regs.insert(dst, src.eval(regs)),
+            Instr::Binop { dst, op, lhs, rhs } => regs.insert(dst, op.apply(lhs.eval(regs), rhs.eval(regs))),
+        }
     }
 }
 
-pub open spec fn exec_stms(p: Seq<Instr>, regs: Map<Reg, i64>) -> Map<Reg, i64>
-    decreases p.len(),
-{
-    if p.len() == 0 {
-        regs
-    } else {
-        exec_stms(p.drop_first(), step(p.first(), regs))
-    }
+/// The registers after running `p` from `regs`.
+pub open spec fn exec_instrs(p: Seq<Instr>, regs: Map<Reg, i64>) -> Map<Reg, i64> {
+    p.fold_left(regs, |m: Map<Reg, i64>, i: Instr| i.step(m))
+}
+
+/// The registers defined after `p`, starting from `env`: the typechecking analogue of `exec_instrs`.
+pub open spec fn defined(p: Seq<Instr>, env: Set<Reg>) -> Set<Reg> {
+    p.fold_left(env, |s: Set<Reg>, i: Instr| s.insert(i.dst()))
 }
 
 /// Every operand in `p` reads a register defined before it, starting from `env`.
-pub open spec fn wf_instrs(p: Seq<Instr>, env: Set<Reg>) -> bool
-    decreases p.len(),
-{
-    if p.len() == 0 {
-        true
-    } else {
-        match p.first() {
-            Instr::Move { dst, src } => {
-                src.wf(env) && wf_instrs(p.drop_first(), env.insert(dst))
-            },
-            Instr::Binop { dst, op: _, lhs, rhs } => {
-                lhs.wf(env) && rhs.wf(env) && wf_instrs(p.drop_first(), env.insert(dst))
-            },
-        }
-    }
-}
-
-/// The registers defined after `p`, starting from `env`: the typechecking analogue of `exec_stms`.
-pub open spec fn defined(p: Seq<Instr>, env: Set<Reg>) -> Set<Reg>
-    decreases p.len(),
-{
-    if p.len() == 0 {
-        env
-    } else {
-        match p.first() {
-            Instr::Move { dst, .. } | Instr::Binop { dst, .. } => defined(p.drop_first(), env.insert(dst)),
-        }
-    }
+pub open spec fn wf_instrs(p: Seq<Instr>, env: Set<Reg>) -> bool {
+    forall|k: int| 0 <= k < p.len() ==> #[trigger] p[k].wf(defined(p.take(k), env))
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -130,7 +121,7 @@ impl BasicBlock {
     }
 
     pub open spec fn eval(&self, regs: Map<Reg, i64>) -> i64 {
-        self.term.eval(exec_stms(self.instrs@, regs))
+        self.term.eval(exec_instrs(self.instrs@, regs))
     }
 }
 

@@ -7,6 +7,7 @@
 //! - `frontend`:  `lexer` (bytes to tokens) and `parser` (tokens to `ir::ast::Program`)
 //! - `translate`: passes between IRs (`compile`: `ast` to `tempasm`, verified)
 //! - `opt`:       optimizations (empty for now)
+//! - `utils`:     verified containers (`NameSet`, `NameMap`)
 //! - `driver`:    the whole pipeline
 pub mod driver;
 pub mod frontend;
@@ -14,7 +15,4 @@ pub mod ir;
 pub mod opt;
 pub mod proof;
 pub mod translate;
-
-// Verus needs vstd imported somewhere in the crate, even with nothing to verify yet.
-#[allow(unused_imports)]
-use vstd::prelude::*;
+pub mod utils;
