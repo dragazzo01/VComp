@@ -1,0 +1,10 @@
+// expect: 3
+// Returns on the third iteration. The trailing return is needed: loops never count as
+// always returning, even `while (1)`.
+let mut n = 0;
+let mut left = 2;
+while (1) {
+    n = n + 1;
+    if (left) left = left + 9223372036854775807 + 9223372036854775807 + 1; else return n;
+}
+return 0;

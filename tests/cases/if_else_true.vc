@@ -1,0 +1,4 @@
+// expect: 1
+let mut x = 0;
+if (3) x = 1; else x = 2;
+return x;

@@ -1,0 +1,5 @@
+// expect: 3
+// Each else takes the nearest unmatched if.
+let mut x = 0;
+if (1) if (1) if (0) x = 1; else x = 3; else x = 2;
+return x;

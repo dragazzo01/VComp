@@ -1,16 +1,22 @@
 //! Recursive-descent parser for
 //!
 //! ```text
-//! program := stmt* 'return' expr ';'
+//! program := stmt*
 //! stmt    := 'let' 'mut'? IDENT '=' expr ';'
 //!          | IDENT '=' expr ';'
+//!          | 'return' expr ';'
+//!          | 'if' '(' expr ')' stmt ('else' stmt)?
+//!          | 'while' '(' expr ')' stmt
+//!          | '{' stmt* '}'
 //! expr    := expr '+' term | term
 //! term    := term '*' atom | atom
 //! atom    := INT | IDENT | '(' expr ')'
 //! ```
 //!
-//! `+` and `*` are left-associative, and `*` binds tighter. Errors are the index of the
-//! offending token (`toks.len()` for unexpected end of input).
+//! `+` and `*` are left-associative, and `*` binds tighter. As in C, an `else` belongs to the
+//! nearest unmatched `if`. `return` can appear anywhere: making sure every path ends in one
+//! is `Program::wf`'s job, not the parser's. Errors are the index of the offending token
+//! (`toks.len()` for unexpected end of input).
 use super::lexer::Token;
 use crate::ir::ast::*;
 
@@ -58,7 +64,48 @@ fn parse_expr(t: &[Token], i: usize) -> PResult<Expr> {
     Ok((acc, i))
 }
 
+/// `'(' expr ')'`, as in the head of an `if` or `while`.
+fn parse_cond(t: &[Token], i: usize) -> PResult<Expr> {
+    let i = expect(t, i, Token::LParen)?;
+    let (e, i) = parse_expr(t, i)?;
+    let i = expect(t, i, Token::RParen)?;
+    Ok((e, i))
+}
+
 fn parse_stmt(t: &[Token], i: usize) -> PResult<Statement> {
+    match t.get(i) {
+        Some(Token::If) => {
+            let (cond, i) = parse_cond(t, i + 1)?;
+            let (then, i) = parse_stmt(t, i)?;
+            // Taking the `else` greedily gives it to the innermost `if`, as in C.
+            if t.get(i) == Some(&Token::Else) {
+                let (els, i) = parse_stmt(t, i + 1)?;
+                return Ok((Statement::If(cond, Box::new(then), Some(Box::new(els))), i));
+            }
+            return Ok((Statement::If(cond, Box::new(then), None), i));
+        }
+        Some(Token::Return) => {
+            let (e, i) = parse_expr(t, i + 1)?;
+            let i = expect(t, i, Token::Semi)?;
+            return Ok((Statement::Return(e), i));
+        }
+        Some(Token::While) => {
+            let (cond, i) = parse_cond(t, i + 1)?;
+            let (body, i) = parse_stmt(t, i)?;
+            return Ok((Statement::While(cond, Box::new(body)), i));
+        }
+        Some(Token::LBrace) => {
+            let mut stmts = Vec::new();
+            let mut i = i + 1;
+            while t.get(i) != Some(&Token::RBrace) {
+                let (s, j) = parse_stmt(t, i)?;
+                stmts.push(s);
+                i = j;
+            }
+            return Ok((Statement::Block(stmts), i + 1));
+        }
+        _ => {}
+    }
     if let Some(Token::Ident(x)) = t.get(i) {
         // `x = e;`
         let i = expect(t, i + 1, Token::Eq)?;
@@ -85,17 +132,10 @@ fn parse_stmt(t: &[Token], i: usize) -> PResult<Statement> {
 pub fn parse(t: &[Token]) -> Result<Program, usize> {
     let mut stmts = Vec::new();
     let mut i = 0;
-    while t.get(i) != Some(&Token::Return) {
+    while i < t.len() {
         let (s, j) = parse_stmt(t, i)?;
         stmts.push(s);
         i = j;
     }
-    let (ret, i) = parse_expr(t, i + 1)?;
-    let i = expect(t, i, Token::Semi)?;
-    if i < t.len() {
-        // Something follows `return e;`.
-        return Err(i);
-    }
-    stmts.push(Statement::Return(ret));
     Ok(Program { stmts })
 }

@@ -1,0 +1,5 @@
+// expect: 2
+// Braces make the else belong to the outer if.
+let mut x = 0;
+if (0) { if (1) x = 1; } else x = 2;
+return x;

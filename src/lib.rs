@@ -9,10 +9,10 @@
 //! - `opt`:       optimizations (empty for now)
 //! - `utils`:     verified containers (`NameSet`, `NameMap`)
 //! - `driver`:    the whole pipeline
-pub mod driver;
+//pub mod driver;
 pub mod frontend;
 pub mod ir;
 pub mod opt;
 pub mod proof;
-pub mod translate;
+//pub mod translate;
 pub mod utils;

@@ -1,0 +1,4 @@
+// expect: error
+// The else path falls off the end without returning.
+let x = 1;
+if (x) return 1;

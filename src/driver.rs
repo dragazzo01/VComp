@@ -31,6 +31,8 @@ pub enum CompileError {
     NoReturn,
     /// The program needs more than `Reg::MAX` registers.
     TooManyRegs,
+    /// The program uses control flow, which isn't supported past parsing yet.
+    Unsupported,
 }
 
 /// Source bytes to three-address code. No spec: lexing and parsing aren't verified.
@@ -51,6 +53,7 @@ pub fn compile_ast(ast: &ast::Program, names: &Names) -> (r: Result<Program, Com
         Ok(prog) => Ok(prog),
         Err(CompileErr::Unbound(x)) => Err(CompileError::Unbound(name_string(names, x))),
         Err(CompileErr::TooManyRegs) => Err(CompileError::TooManyRegs),
+        Err(CompileErr::Unsupported) => Err(CompileError::Unsupported),
     }
 }
 
@@ -60,6 +63,7 @@ fn wf_error(names: &Names, e: WFError) -> CompileError {
         WFError::AssignmentOfNonmutable(x) => CompileError::AssignToImmutable(name_string(names, x)),
         WFError::Redeclaration(x) => CompileError::Redeclared(name_string(names, x)),
         WFError::NoReturn => CompileError::NoReturn,
+        WFError::Unsupported => CompileError::Unsupported,
     }
 }
 

@@ -77,6 +77,8 @@ fn eval_program(p: &ASTProgram) -> Option<i64> {
             Statement::Return(r) => {
                 return eval(r, &env);
             }
+            // No source semantics for control flow yet.
+            Statement::If(..) | Statement::While(..) | Statement::Block(..) => return None,
         }
     }
     None
@@ -128,6 +130,9 @@ fn check(path: &Path) -> Result<(), String> {
             ),
         ) => return Ok(()),
         (_, Err(CompileError::TooManyRegs)) => return Err("ran out of registers".into()),
+        (_, Err(CompileError::Unsupported)) => {
+            return Err("control flow is not supported yet".into())
+        }
         (Expect::Error, Ok(p)) => return Err(format!("expected an error, but it compiled:\n{p}")),
         (Expect::Value(_), Err(CompileError::Lex(b))) => {
             return Err(format!("lex error at byte {b}"))

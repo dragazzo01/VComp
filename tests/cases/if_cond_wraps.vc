@@ -1,0 +1,5 @@
+// expect: 2
+// 9223372036854775807 + 9223372036854775807 + 2 wraps to 0, so the condition is false.
+let mut x = 0;
+if (9223372036854775807 + 9223372036854775807 + 2) x = 1; else x = 2;
+return x;

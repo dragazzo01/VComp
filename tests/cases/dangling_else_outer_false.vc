@@ -1,0 +1,5 @@
+// expect: 0
+// The else belongs to the inner if, so nothing runs when the outer condition is false.
+let mut x = 0;
+if (0) if (0) x = 1; else x = 2;
+return x;

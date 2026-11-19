@@ -1,0 +1,5 @@
+// expect: 100
+let mut x = 0;
+let mut y = 0;
+if (0) { x = 10; y = 20; } else { x = 100; }
+return x + y;

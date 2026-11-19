@@ -1,7 +1,8 @@
 //! Lexer: bytes to tokens.
 //!
 //! Integer literals are maximal runs of digits (at most `i64::MAX`). Words are maximal runs
-//! of `[A-Za-z0-9_]` starting with `[A-Za-z_]`; `let`, `mut` and `return` are keywords.
+//! of `[A-Za-z0-9_]` starting with `[A-Za-z_]`; `let`, `mut`, `return`, `if`, `else` and
+//! `while` are keywords.
 //! Whitespace and `//` line comments are skipped. Identifiers are interned into a `Names`.
 use crate::ir::name::{Name, Names};
 
@@ -12,12 +13,17 @@ pub enum Token {
     Let,
     Mut,
     Return,
+    If,
+    Else,
+    While,
     Eq,
     Semi,
     Plus,
     Star,
     LParen,
     RParen,
+    LBrace,
+    RBrace,
 }
 
 fn is_ident_start(b: u8) -> bool {
@@ -33,6 +39,9 @@ fn word_token(w: &[u8], names: &mut Names) -> Token {
         b"let" => Token::Let,
         b"mut" => Token::Mut,
         b"return" => Token::Return,
+        b"if" => Token::If,
+        b"else" => Token::Else,
+        b"while" => Token::While,
         _ => Token::Ident(names.intern(w)),
     }
 }
@@ -80,6 +89,8 @@ pub fn lex(s: &[u8]) -> Result<(Vec<Token>, Vec<usize>, Names), usize> {
                 b'*' => Token::Star,
                 b'(' => Token::LParen,
                 b')' => Token::RParen,
+                b'{' => Token::LBrace,
+                b'}' => Token::RBrace,
                 _ => return Err(i),
             };
             toks.push(tok);

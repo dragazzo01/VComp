@@ -1,0 +1,9 @@
+// expect: 15
+// n = n + 9223372036854775807 + 9223372036854775807 + 1 subtracts 1 (wrapping): there are no negative literals.
+let mut n = 5;
+let mut acc = 0;
+while (n) {
+    acc = acc + n;
+    n = n + 9223372036854775807 + 9223372036854775807 + 1;
+}
+return acc;

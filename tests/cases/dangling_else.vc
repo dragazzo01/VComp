@@ -1,0 +1,5 @@
+// expect: 2
+// As in C, the else belongs to the inner if.
+let mut x = 0;
+if (1) if (0) x = 1; else x = 2;
+return x;

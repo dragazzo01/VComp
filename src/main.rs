@@ -64,6 +64,10 @@ fn main() -> ExitCode {
                     eprintln!("{path}: error: program needs too many registers");
                     return ExitCode::FAILURE;
                 }
+                CompileError::Unsupported => {
+                    eprintln!("{path}: error: control flow is not supported yet");
+                    return ExitCode::FAILURE;
+                }
             };
             let (line, col) = line_col(&src, byte);
             eprintln!("{path}:{line}:{col}: error: {msg}");

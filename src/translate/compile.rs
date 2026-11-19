@@ -25,6 +25,8 @@ pub enum CompileErr {
     Unbound(Name),
     /// More than `Reg::MAX` registers would be needed.
     TooManyRegs,
+    /// Control flow (`if`, `while`, blocks) isn't compiled yet.
+    Unsupported,
 }
 
 /// Appends the code for `e` to `out`, using fresh registers from `next` on.
@@ -148,7 +150,7 @@ pub fn compile(p: &ast::Program) -> (r: Result<Program, CompileErr>)
                 #[trigger] tab@.contains_key(a) && #[trigger] tab@.contains_key(b) && a != b
                     ==> tab@[a] != tab@[b],
             env_agree(tab@, env, exec(code@)),
-            env == ast::exec_stms(p@.take(i as int), Map::empty()),
+            env == ast::exec_stms(p@.take(i as int), Map::empty(), u64::MAX as nat),
             wf_instrs(code@, Set::empty()),
         decreases p.stmts.len() - i,
     {
@@ -208,6 +210,9 @@ pub fn compile(p: &ast::Program) -> (r: Result<Program, CompileErr>)
                     assert(p@.drop_last() =~= p@.take(i as int));
                 }
                 return Ok(Program { blocks: BasicBlock { instrs: code, term: Terminator::Ret(Operand::Temp(d)) } })
+            },
+            ast::Statement::If(..) | ast::Statement::While(..) | ast::Statement::Block(..) => {
+                return Err(CompileErr::Unsupported);
             },
         }
     }

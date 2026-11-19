@@ -1,0 +1,4 @@
+// expect: 2
+// No top-level return: both branches return.
+let x = 0;
+if (x) return 1; else return 2;

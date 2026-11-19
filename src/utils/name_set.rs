@@ -57,4 +57,15 @@ impl NameSet {
     }
 }
 
+impl Clone for NameSet {
+    fn clone(&self) -> (r: Self)
+        ensures
+            r@ == self@,
+    {
+        let r = NameSet { names: self.names.clone() };
+        assert(r.names@ =~= self.names@);
+        r
+    }
+}
+
 } // verus!

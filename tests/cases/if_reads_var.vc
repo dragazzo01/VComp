@@ -1,0 +1,5 @@
+// expect: 10
+let mut x = 4;
+let y = 6;
+if (y) x = x + y;
+return x;

@@ -1,0 +1,4 @@
+// expect: error
+// The else goes with the inner if, so the path where the outer condition is false has no return.
+let x = 1;
+if (x) if (x) return 1; else return 2;

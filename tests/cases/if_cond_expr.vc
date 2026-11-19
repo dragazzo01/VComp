@@ -1,0 +1,7 @@
+// expect: 7
+// The condition is an expression: 2 * 0 == 0, so it is false.
+let a = 2;
+let b = 0;
+let mut x = 0;
+if (a * b) x = 1; else x = 7;
+return x;

@@ -1,0 +1,4 @@
+// expect: error
+// The loop might not run, so the program might not return.
+let x = 0;
+while (x) return 1;

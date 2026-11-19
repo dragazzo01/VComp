@@ -1,0 +1,4 @@
+// expect: error
+let x = 0;
+if (1) x = 1;
+return x;
