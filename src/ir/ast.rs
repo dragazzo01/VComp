@@ -263,6 +263,11 @@ impl Program {
             _ => None,
         }
     }
+
+    /// The program returns `v` (with enough fuel). A program that `returns` no value diverges.
+    pub open spec fn returns(&self, v: i64) -> bool {
+        exists|f: nat| #[trigger] self.eval(f) == Some(v)
+    }
 }
 
 } // verus!

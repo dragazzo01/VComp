@@ -70,4 +70,28 @@ impl<T: Copy> NameMap<T> {
     }
 }
 
+impl<T: Copy> Clone for NameMap<T> {
+    fn clone(&self) -> (r: Self)
+        ensures
+            r@ == self@,
+    {
+        // Not `self.entries.clone()`: for a generic `T`, Verus only knows each element was
+        // `cloned`, not that it is equal. Copying entries one at a time keeps them identical.
+        let mut entries = Vec::new();
+        let mut i = 0;
+        while i < self.entries.len()
+            invariant
+                i <= self.entries.len(),
+                entries@ == self.entries@.take(i as int),
+            decreases self.entries.len() - i,
+        {
+            assert(self.entries@.take(i + 1) =~= self.entries@.take(i as int).push(self.entries@[i as int]));
+            entries.push(self.entries[i]);
+            i += 1;
+        }
+        assert(self.entries@.take(self.entries.len() as int) =~= self.entries@);
+        NameMap { entries }
+    }
+}
+
 } // verus!

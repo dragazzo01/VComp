@@ -5,12 +5,6 @@ use crate::ir::tempasm::*;
 use vstd::prelude::*;
 
 verus! {
-
-/// The registers after running `p` from an empty register file.
-pub open spec fn exec(p: Seq<Instr>) -> Map<Reg, i64> {
-    exec_instrs(p, Map::empty())
-}
-
 /// Running, defining, and checking `a + b` is doing `a`, then `b` from where `a` left off.
 pub proof fn lemma_tempasm_compose(a: Seq<Instr>, b: Seq<Instr>, env: Set<Reg>, regs: Map<Reg, i64>)
     ensures
@@ -57,13 +51,24 @@ pub proof fn lemma_tempasm_defined_dom(p: Seq<Instr>, regs: Map<Reg, i64>)
     }
 }
 
-/// From an empty register file, `defined` is exactly what `exec` writes.
-pub broadcast proof fn lemma_tempasm_defined_exec(p: Seq<Instr>)
-    ensures
-        #[trigger] defined(p, Set::empty()) == exec(p).dom(),
+pub proof fn lemma_fuel_monotanicity(p: Program, l: Label, regs: Map<Reg, i64>, fuel: nat, fuel2: nat) 
+    requires fuel <= fuel2
+    ensures p.run(l, regs, fuel) matches Some(v) ==> p.run(l, regs, fuel2) == Some(v)
+    decreases fuel
 {
-    lemma_tempasm_defined_dom(p, Map::empty());
-    assert(Map::<Reg, i64>::empty().dom() =~= Set::<Reg>::empty());
+    if fuel > 0 && l < p.blocks.len() {
+        let r = exec_instrs(p.blocks[l as int].instrs@, regs);
+        match p.blocks[l as int].term {
+            Terminator::Ret(..) => {},
+            Terminator::Jump(t) => {
+                lemma_fuel_monotanicity(p, t, r, (fuel - 1) as nat, (fuel2 - 1) as nat);
+            },
+            Terminator::Branch(c, t, e) => {
+                let lnew = if c.eval(r) != 0 {t} else {e};
+                lemma_fuel_monotanicity(p, lnew, r, (fuel - 1) as nat, (fuel2 - 1) as nat);
+            },
+        }
+    }
 }
 
 } // verus!

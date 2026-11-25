@@ -56,16 +56,16 @@ fn main() -> ExitCode {
                     eprintln!("{path}: error: `{name}` is declared more than once");
                     return ExitCode::FAILURE;
                 }
+                CompileError::EarlyReturn => {
+                    eprintln!("{path}: error: statements after a `return`");
+                    return ExitCode::FAILURE;
+                }
                 CompileError::NoReturn => {
-                    eprintln!("{path}: error: program must end with a single `return`");
+                    eprintln!("{path}: error: not every path ends in `return`");
                     return ExitCode::FAILURE;
                 }
                 CompileError::TooManyRegs => {
                     eprintln!("{path}: error: program needs too many registers");
-                    return ExitCode::FAILURE;
-                }
-                CompileError::Unsupported => {
-                    eprintln!("{path}: error: control flow is not supported yet");
                     return ExitCode::FAILURE;
                 }
             };

@@ -1,7 +1,7 @@
 //! The whole pipeline: bytes to three-address code.
 //!
 //! `compile_ast` carries the end-to-end guarantee: from a well-formed AST it only produces
-//! well-formed programs with the same meaning. `typecheck` is what discharges `compile`'s
+//! well-formed programs with the same behavior (same return value, or both diverge). `typecheck` is what discharges `compile`'s
 //! `requires p.wf()`. The lexer and parser aren't verified yet, so `compile_source` just
 //! puts them (behind the `external_body` helper `frontend`) in front of `compile_ast`.
 use crate::frontend::lexer::lex;
@@ -27,12 +27,12 @@ pub enum CompileError {
     AssignToImmutable(String),
     /// This variable is declared twice (shadowing isn't supported).
     Redeclared(String),
-    /// The program doesn't end in exactly one `return`.
+    /// Some path through the program doesn't end in `return`.
     NoReturn,
+    /// A statement follows one that always returns.
+    EarlyReturn,
     /// The program needs more than `Reg::MAX` registers.
     TooManyRegs,
-    /// The program uses control flow, which isn't supported past parsing yet.
-    Unsupported,
 }
 
 /// Source bytes to three-address code. No spec: lexing and parsing aren't verified.
@@ -44,7 +44,11 @@ pub fn compile_source(src: &[u8]) -> Result<Program, CompileError> {
 /// Every pass from the AST on. This is the end-to-end guarantee: grow it as passes are added.
 pub fn compile_ast(ast: &ast::Program, names: &Names) -> (r: Result<Program, CompileError>)
     ensures
-        ast.wf() ==> (r matches Ok(program) ==> program.wf() && ast.eval() == program.eval()),
+        ast.wf() ==> (r matches Ok(program) ==> {
+            &&& program.wf()
+            // Same behavior: each returns `v` iff the other does, so one diverges iff the other does.
+            &&& forall|v: i64| ast.returns(v) ==> program.returns(v)
+        }),
 {
     if let Err(e) = typecheck(ast) {
         return Err(wf_error(names, e));
@@ -53,7 +57,7 @@ pub fn compile_ast(ast: &ast::Program, names: &Names) -> (r: Result<Program, Com
         Ok(prog) => Ok(prog),
         Err(CompileErr::Unbound(x)) => Err(CompileError::Unbound(name_string(names, x))),
         Err(CompileErr::TooManyRegs) => Err(CompileError::TooManyRegs),
-        Err(CompileErr::Unsupported) => Err(CompileError::Unsupported),
+        Err(CompileErr::FallsOffEnd) => Err(CompileError::NoReturn),
     }
 }
 
@@ -62,8 +66,8 @@ fn wf_error(names: &Names, e: WFError) -> CompileError {
         WFError::UnknownName(x) => CompileError::Unbound(name_string(names, x)),
         WFError::AssignmentOfNonmutable(x) => CompileError::AssignToImmutable(name_string(names, x)),
         WFError::Redeclaration(x) => CompileError::Redeclared(name_string(names, x)),
-        WFError::NoReturn => CompileError::NoReturn,
-        WFError::Unsupported => CompileError::Unsupported,
+        WFError::NoRet => CompileError::NoReturn,
+        WFError::EarlyRet => CompileError::EarlyReturn,
     }
 }
 

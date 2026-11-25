@@ -6,6 +6,7 @@ verus! {
 
 /// Virtual register name.
 pub type Reg = u64;
+pub type Label = usize;
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum Operand {
@@ -76,35 +77,56 @@ impl Instr {
 }
 
 /// The registers after running `p` from `regs`.
-pub open spec fn exec_instrs(p: Seq<Instr>, regs: Map<Reg, i64>) -> Map<Reg, i64> {
-    p.fold_left(regs, |m: Map<Reg, i64>, i: Instr| i.step(m))
+pub open spec fn exec_instrs(p: Seq<Instr>, regs: Map<Reg, i64>) -> Map<Reg, i64>
+    decreases p.len(),
+{
+    if p.len() == 0 {
+        regs
+    } else {
+        exec_instrs(p.drop_first(), p[0].step(regs))
+    }
 }
 
 /// The registers defined after `p`, starting from `env`: the typechecking analogue of `exec_instrs`.
-pub open spec fn defined(p: Seq<Instr>, env: Set<Reg>) -> Set<Reg> {
-    p.fold_left(env, |s: Set<Reg>, i: Instr| s.insert(i.dst()))
+pub open spec fn defined(p: Seq<Instr>, env: Set<Reg>) -> Set<Reg>
+    decreases p.len(),
+{
+    if p.len() == 0 {
+        env
+    } else {
+        defined(p.drop_first(), env.insert(p[0].dst()))
+    }
 }
 
 /// Every operand in `p` reads a register defined before it, starting from `env`.
-pub open spec fn wf_instrs(p: Seq<Instr>, env: Set<Reg>) -> bool {
-    forall|k: int| 0 <= k < p.len() ==> #[trigger] p[k].wf(defined(p.take(k), env))
+pub open spec fn wf_instrs(p: Seq<Instr>, env: Set<Reg>) -> bool
+    decreases p.len(),
+{
+    p.len() == 0 || (p[0].wf(env) && wf_instrs(p.drop_first(), env.insert(p[0].dst())))
 }
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum Terminator {
-    Ret(Operand)
+    Ret(Operand),
+    Jump(Label),
+    Branch(Operand, Label, Label)
 }
 
 impl Terminator {
-    pub open spec fn wf(&self, env: Set<Reg>) -> bool {
+    /// The labels control may transfer to.
+    pub open spec fn targets(&self) -> Seq<Label> {
         match self {
-            Self::Ret(o) => o.wf(env),
+            Self::Ret(..) => seq![],
+            Self::Jump(l) => seq![*l],
+            Self::Branch(_, t, e) => seq![*t, *e],
         }
     }
 
-    pub open spec fn eval(&self, regs: Map<Reg, i64>) -> i64 {
+    /// Every operand reads a register in `env`. Label validity is checked by `Program::wf_with`.
+    pub open spec fn wf(&self, env: Set<Reg>) -> bool {
         match self {
-            Self::Ret(o) => o.eval(regs),
+            Self::Ret(o) | Self::Branch(o, ..) => o.wf(env),
+            Self::Jump(..) => true,
         }
     }
 }
@@ -116,28 +138,68 @@ pub struct BasicBlock {
 }
 
 impl BasicBlock {
-    pub open spec fn wf(&self, env: Set<Reg>) -> bool {
-        wf_instrs(self.instrs@, env) && self.term.wf(defined(self.instrs@, env))
+    /// The registers defined on leaving the block, given `env` on entry.
+    pub open spec fn out(&self, env: Set<Reg>) -> Set<Reg> {
+        defined(self.instrs@, env)
     }
 
-    pub open spec fn eval(&self, regs: Map<Reg, i64>) -> i64 {
-        self.term.eval(exec_instrs(self.instrs@, regs))
+    pub open spec fn wf(&self, env: Set<Reg>) -> bool {
+        wf_instrs(self.instrs@, env) && self.term.wf(self.out(env))
     }
 }
 
-/// A compiled program: for now a single basic block.
+/// A compiled program: a control-flow graph whose entry is block 0.
 #[derive(Debug, PartialEq, Eq)]
 pub struct Program {
-    pub blocks: BasicBlock
+    pub blocks: Vec<BasicBlock>
 }
 
 impl Program {
-    pub open spec fn wf(&self) -> bool {
-        self.blocks.wf(Set::empty())
+    /// `ins[l]` is the set of registers guaranteed defined on entry to block `l`.
+    /// Each block is wf under its entry set, and every edge `l -> s` targets a block
+    /// whose entry set is covered by what `l` defines.
+    pub open spec fn wf_with(&self, ins: Seq<Set<Reg>>) -> bool {
+        &&& self.blocks.len() > 0
+        &&& ins.len() == self.blocks.len()
+        &&& ins[0] == Set::<Reg>::empty()
+        &&& forall|l: int| 0 <= l < self.blocks.len() ==> #[trigger] self.blocks[l].wf(ins[l])
+        &&& forall|l: int, k: int|
+            0 <= l < self.blocks.len() && 0 <= k < self.blocks[l].term.targets().len() ==> {
+                let s = #[trigger] self.blocks[l].term.targets()[k] as int;
+                &&& 0 <= s < self.blocks.len()
+                &&& ins[s].subset_of(self.blocks[l].out(ins[l]))
+            }
     }
 
-    pub open spec fn eval(&self) -> i64 {
-        self.blocks.eval(Map::empty())
+    pub open spec fn wf(&self) -> bool {
+        exists|ins: Seq<Set<Reg>>| self.wf_with(ins)
+    }
+
+    /// Run from block `l`; each block transfer costs one unit of fuel.
+    pub open spec fn run(&self, l: Label, regs: Map<Reg, i64>, fuel: nat) -> Option<i64>
+        decreases fuel,
+    {
+        if fuel == 0 || l >= self.blocks.len() {
+            None
+        } else {
+            let b = self.blocks[l as int];
+            let r = exec_instrs(b.instrs@, regs);
+            match b.term {
+                Terminator::Ret(o) => Some(o.eval(r)),
+                Terminator::Jump(t) => self.run(t, r, (fuel - 1) as nat),
+                Terminator::Branch(c, t, e) =>
+                    self.run(if c.eval(r) != 0 { t } else { e }, r, (fuel - 1) as nat),
+            }
+        }
+    }
+
+    pub open spec fn eval(&self, fuel: nat) -> Option<i64> {
+        self.run(0, Map::empty(), fuel)
+    }
+
+    /// The program returns `v` (with enough fuel). A program that `returns` no value diverges.
+    pub open spec fn returns(&self, v: i64) -> bool {
+        exists|f: nat| #[trigger] self.eval(f) == Some(v)
     }
 }
 
@@ -174,15 +236,21 @@ impl Display for Terminator {
     fn fmt(&self, f: &mut Formatter) -> Result {
         match self {
             Self::Ret(src) => write!(f, "ret {src}"),
+            Self::Jump(l) => write!(f, "goto .L{l}"),
+            Self::Branch(cond, lt, lf) => write!(f, "if {cond} goto .L{lt} else .L{lf}")
         }
     }
 }
 
 impl Display for Program {
     fn fmt(&self, f: &mut Formatter) -> Result {
-        for instr in &self.blocks.instrs {
-            writeln!(f, "{instr}")?;
+        for (i, block) in self.blocks.iter().enumerate() {
+            writeln!(f, ".L{i}:")?;
+            for instr in &block.instrs {
+                writeln!(f, "\t{instr}")?;
+            }
+            writeln!(f, "\t{}", block.term)?;
         }
-        writeln!(f, "{}", self.blocks.term)
+        Ok(())
     } 
 }

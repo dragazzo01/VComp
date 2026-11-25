@@ -14,8 +14,6 @@ pub enum WFError {
     Redeclaration(Name),
     EarlyRet,
     NoRet,
-    /// Control flow (`if`, `while`, blocks) has no spec yet.
-    Unsupported,
 }
 
 fn typecheck_expr(e: &Expr, env: &NameSet, mut_env: &NameSet) -> (res: Result<(), WFError>)
