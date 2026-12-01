@@ -154,25 +154,25 @@ pub struct Program {
     pub blocks: Vec<BasicBlock>
 }
 
-impl Program {
-    /// `ins[l]` is the set of registers guaranteed defined on entry to block `l`.
-    /// Each block is wf under its entry set, and every edge `l -> s` targets a block
-    /// whose entry set is covered by what `l` defines.
-    pub open spec fn wf_with(&self, ins: Seq<Set<Reg>>) -> bool {
-        &&& self.blocks.len() > 0
-        &&& ins.len() == self.blocks.len()
-        &&& ins[0] == Set::<Reg>::empty()
-        &&& forall|l: int| 0 <= l < self.blocks.len() ==> #[trigger] self.blocks[l].wf(ins[l])
-        &&& forall|l: int, k: int|
-            0 <= l < self.blocks.len() && 0 <= k < self.blocks[l].term.targets().len() ==> {
-                let s = #[trigger] self.blocks[l].term.targets()[k] as int;
-                &&& 0 <= s < self.blocks.len()
-                &&& ins[s].subset_of(self.blocks[l].out(ins[l]))
-            }
-    }
+/// `ins[l]` is the set of registers guaranteed defined on entry to block `l`.
+/// Each block is wf under its entry set, and every edge `l -> s` targets a block
+/// whose entry set is covered by what `l` defines.
+pub open spec fn wf_with(blocks: Seq<BasicBlock>, ins: Seq<Set<Reg>>) -> bool {
+    &&& blocks.len() > 0
+    &&& ins.len() == blocks.len()
+    &&& ins[0] == Set::<Reg>::empty()
+    &&& forall|l: int| 0 <= l < blocks.len() ==> #[trigger] blocks[l].wf(ins[l])
+    &&& forall|l: int, k: int|
+        0 <= l < blocks.len() && 0 <= k < blocks[l].term.targets().len() ==> {
+            let s = #[trigger] blocks[l].term.targets()[k] as int;
+            &&& 0 <= s < blocks.len()
+            &&& ins[s].subset_of(blocks[l].out(ins[l]))
+        }
+}
 
+impl Program {
     pub open spec fn wf(&self) -> bool {
-        exists|ins: Seq<Set<Reg>>| self.wf_with(ins)
+        exists|ins: Seq<Set<Reg>>| wf_with(self.blocks@, ins)
     }
 
     /// Run from block `l`; each block transfer costs one unit of fuel.
