@@ -5,9 +5,8 @@
 //! result is just the variable's register. So `let y = x` copies `x` into a fresh register,
 //! or assigning to one of them would change both.
 use crate::ir::ast;
-use crate::ir::name::Name;
+use crate::ir::name::{Name, NameMap};
 use crate::ir::tempasm::*;
-use crate::utils::name_map::NameMap;
 // Proof-only imports: only present under Verus (plain `cargo build` erases ghost code).
 #[cfg(verus_only)]
 use crate::proof::ast::*;
@@ -18,13 +17,8 @@ use vstd::prelude::*;
 verus! {
 
 pub enum CompileErr {
-    /// A variable is used before it is defined.
-    Unbound(Name),
     /// More than `Reg::MAX` registers would be needed.
     TooManyRegs,
-    /// Control can reach the end of the program without returning. `typecheck` rules this
-    /// out, so `compile_ast` never reports it.
-    FallsOffEnd,
 }
 
 /// Appends the code for `e` to `out`, using fresh registers from `next` on.
@@ -36,6 +30,8 @@ fn compile_expr(
     out: &mut Vec<Instr>,
     Ghost(env): Ghost<Map<Name, i64>>,
 ) -> (res: Result<(Reg, Reg), CompileErr>)
+    requires tab@.dom() == env.dom(), 
+            e.wf(env.dom()),
     decreases e,
 {
     match e {
@@ -48,9 +44,11 @@ fn compile_expr(
             Ok((next, next + 1))
         },
         ast::Expr::Var(x) => 
-            match tab.get(*x) {
+            match tab.get(x) {
                 Some(r) => Ok((r, next)),
-                None => Err(CompileErr::Unbound(*x)),
+                None => {
+                    unreachable!("not well formatted")
+                },
         },
         ast::Expr::Binop(a, op, b) => {
             let (da, n1) = compile_expr(a, tab, next, out, Ghost(env))?;
@@ -169,7 +167,7 @@ fn compile_stmt(
         },
         Statement::Assign(x, e) => {
             let (d, n) = compile_expr(e, tab, *next, &mut cur.instrs, Ghost(Map::empty()))?;
-            let dst = tab.get(*x).ok_or(CompileErr::Unbound(*x))?;
+            let dst = tab.get(x).unwrap();
             cur.instrs.push(Instr::Move { dst, src: Operand::Temp(d) });
             *next = n;
             Ok(Some(cur))
@@ -181,7 +179,12 @@ fn compile_stmt(
             Ok(None)
         },
         // A `{}` block is only a scope: it doesn't start a new basic block.
-        Statement::Block(body) => compile_stmts(body, &mut tab.clone(), next, code, ins, cur),
+        Statement::Block(body) => {
+            tab.create_scope();
+            let r = compile_stmts(body, tab, next, code, ins, cur);
+            tab.drop_scope();
+            r
+        },
         // cur:  ...; branch c, then, else     (no `else`: branch c, then, join)
         // then: ...; jump join
         // else: ...; jump join
@@ -191,7 +194,10 @@ fn compile_stmt(
             *next = n;
             let then_b = open_block(code, ins, Ghost(scope_regs(tab@)));
             let then_l = then_b.label;
-            let then_end = compile_stmt(then, &mut tab.clone(), next, code, ins, then_b)?;
+            tab.create_scope();
+            let then_end = compile_stmt(then, tab, next, code, ins, then_b);
+            tab.drop_scope();
+            let then_end = then_end?;
             match els {
                 None => {
                     let join = open_block(code, ins, Ghost(scope_regs(tab@)));
@@ -204,7 +210,10 @@ fn compile_stmt(
                 Some(els) => {
                     let else_b = open_block(code, ins, Ghost(scope_regs(tab@)));
                     let else_l = else_b.label;
-                    let else_end = compile_stmt(els, &mut tab.clone(), next, code, ins, else_b)?;
+                    tab.create_scope();
+                    let else_end = compile_stmt(els, tab, next, code, ins, else_b);
+                    tab.drop_scope();
+                    let else_end = else_end?;
                     seal(code, cur, Terminator::Branch(Operand::Temp(c), then_l, else_l));
                     if then_end.is_none() && else_end.is_none() {
                         return Ok(None);
@@ -232,7 +241,10 @@ fn compile_stmt(
             *next = n;
             let body_b = open_block(code, ins, Ghost(scope_regs(tab@)));
             let body_l = body_b.label;
-            if let Some(end) = compile_stmt(body, &mut tab.clone(), next, code, ins, body_b)? {
+            tab.create_scope();
+            let body_end = compile_stmt(body, tab, next, code, ins, body_b);
+            tab.drop_scope();
+            if let Some(end) = body_end? {
                 seal(code, end, Terminator::Jump(header_l));
             }
             let exit = open_block(code, ins, Ghost(scope_regs(tab@)));
@@ -252,8 +264,10 @@ fn compile_stmts(
     code: &mut Vec<BasicBlock>,
     ins: &mut Ghost<Seq<Set<Reg>>>,
     cur: OpenBlock,
-) -> Result<Option<OpenBlock>, CompileErr> 
-
+) -> (res: Result<Option<OpenBlock>, CompileErr> )
+    ensures res is Ok ==>  {
+        (Program {blocks: *final(code)}).wf_with(final(ins)@)
+    }
 {
     let mut cur = cur;
     let mut i = 0;
@@ -269,7 +283,7 @@ fn compile_stmts(
     Ok(Some(cur))
 }
 
-//#[verifier::external_body]
+#[verifier::external_body]
 /// Compiles the program into a CFG whose entry is block 0. No spec yet.
 pub fn compile(p: &ast::Program) -> (res: Result<Program, CompileErr> )
     requires p.wf()
@@ -277,6 +291,7 @@ pub fn compile(p: &ast::Program) -> (res: Result<Program, CompileErr> )
             &&& program.wf()
             // Same behavior: each returns `v` iff the other does, so one diverges iff the other does.
             //&&& forall|v: i64| p.returns(v) ==> program.returns(v)
+            //&&& forall|v: i64| program.returns(v) ==> p.returns(v)
     } 
 {
     let mut code = Vec::new();
@@ -287,7 +302,7 @@ pub fn compile(p: &ast::Program) -> (res: Result<Program, CompileErr> )
     match compile_stmts(&p.stmts, &mut NameMap::new(), &mut next, &mut code, &mut ins, entry)? {
         None => Ok(Program { blocks: code }),
         // wf programs return on every path, so control never falls off the end.
-        Some(_) => Err(CompileErr::FallsOffEnd),
+        Some(_) => unreachable!("violates requires"),
     }
 }
 

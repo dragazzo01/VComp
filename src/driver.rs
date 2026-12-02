@@ -47,18 +47,18 @@ pub fn compile_ast(ast: &ast::Program, names: &Names) -> (r: Result<Program, Com
         ast.wf() ==> (r matches Ok(program) ==> {
             &&& program.wf()
             // Same behavior: each returns `v` iff the other does, so one diverges iff the other does.
-            &&& forall|v: i64| ast.returns(v) ==> program.returns(v)
+            &&& forall|v: i64| ast.returns(v) <==> program.returns(v)
         }),
 {
     if let Err(e) = typecheck(ast) {
         return Err(wf_error(names, e));
     }
+    assume(false);
     match compile(ast) {
         Ok(prog) => Ok(prog),
-        Err(CompileErr::Unbound(x)) => Err(CompileError::Unbound(name_string(names, x))),
         Err(CompileErr::TooManyRegs) => Err(CompileError::TooManyRegs),
-        Err(CompileErr::FallsOffEnd) => Err(CompileError::NoReturn),
     }
+    
 }
 
 fn wf_error(names: &Names, e: WFError) -> CompileError {

@@ -12,17 +12,21 @@
 //! is easy to verify. Swap in a hash map later if it ever matters.
 use std::fmt::{Display, Formatter, Result};
 use vstd::prelude::*;
+use crate::utils::scope_map::ScopeMap;
+use crate::utils::scope_set::{Key, ScopeSet};
 
 verus! {
 
 /// An interned identifier. Only meaningful together with the `Names` that produced it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct Name(usize);
+pub type NameMap<T> = ScopeMap<Name, T>;
+pub type NameSet = ScopeSet<Name>;
 
-impl Name {
+impl Key for Name {
     /// Equality with a spec. Use this instead of `==` in verified code: Verus doesn't know
     /// the derived `PartialEq` means mathematical equality.
-    pub fn same(self, other: Name) -> (b: bool)
+    fn same(&self, other: &Self) -> (b: bool)
         ensures
             b == (self == other),
     {
