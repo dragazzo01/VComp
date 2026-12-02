@@ -14,17 +14,16 @@ use crate::proof::ast::*;
 #[cfg(verus_only)]
 use crate::proof::tempasm::*;
 use vstd::prelude::*;
+// Not from the prelude, which only exports it under Verus: plain `cargo build` needs it too.
+use vstd::pervasive::unreached;
 
 verus! {
 
+/// The only way compiling a wf program can fail. (An unbound variable, or control falling off
+/// the end without returning, can't happen in a wf program: both are proved unreachable.)
 pub enum CompileErr {
-    /// A variable is used before it is defined.
-    Unbound(Name),
     /// More than `Reg::MAX` registers would be needed.
     TooManyRegs,
-    /// Control can reach the end of the program without returning. `typecheck` rules this
-    /// out, so `compile_ast` never reports it.
-    FallsOffEnd,
 }
 
 /// Appends the code for `e` to `out`, using fresh registers from `next` on.
@@ -43,6 +42,7 @@ fn compile_expr(
     Ghost(entry): Ghost<Set<Reg>>,
 ) -> (res: Result<(Reg, Reg), CompileErr>)
     requires
+        e.wf(tab@.dom()),
         wf_instrs(old(out)@, entry),
         regs_defined(tab@, defined(old(out)@, entry)),
         tab_ok(tab@, next),
@@ -85,7 +85,8 @@ fn compile_expr(
                 Some(r) => {
                     Ok((r, next))
                 },
-                None => Err(CompileErr::Unbound(*x)),
+                // `e.wf` puts every variable in `tab`.
+                None => unreached(),
         },
         ast::Expr::Binop(a, op, b) => {
             let ghost o0 = out@;
@@ -632,6 +633,7 @@ spec fn stmt_post(
         &&& next0 <= next1
         &&& tab_ok(tab1, next1)
         &&& tab0.submap_of(tab1)
+        &&& s.returns() ==> r is None
         &&& forall|p: Program| #[trigger] fills(p, code1, code0.len() as int, cur.label, r) ==>
             stmt_sim(p, s, tab0, tab1, cur.label, cur.instrs@.len() as int, pos(r))
     }
@@ -774,7 +776,11 @@ fn compile_assign(
     let mut cur = cur;
     let (d, n) = compile_expr(e, tab, *next, &mut cur.instrs, Ghost(ins[cur.label as int]))?;
     let ghost i1 = cur.instrs@;
-    let dst = tab.get(*x).ok_or(CompileErr::Unbound(*x))?;
+    // `s.wf` makes `x` a `mut` variable in scope, so it is in `tab`.
+    let dst = match tab.get(*x) {
+        Some(dst) => dst,
+        None => unreached(),
+    };
     let i = Instr::Move { dst, src: Operand::Temp(d) };
     proof {
         lemma_tempasm_push(cur.instrs@, i, ins[cur.label as int], Map::empty());
@@ -1185,6 +1191,7 @@ fn compile_stmts(
             &&& *old(next) <= *final(next)
             &&& tab_ok(final(tab)@, *final(next))
             &&& old(tab)@.submap_of(final(tab)@)
+            &&& ast::stms_return(stmts@) ==> r is None
             &&& forall|p: Program| #[trigger] fills(p, final(code)@, old(code)@.len() as int, cur.label, r) ==>
                 stms_sim(p, stmts@, old(tab)@, final(tab)@, cur.label, cur.instrs@.len() as int, pos(r))
         },
@@ -1293,8 +1300,7 @@ pub fn compile(p: &ast::Program) -> (res: Result<Program, CompileErr> )
     requires p.wf()
     ensures res matches Ok(program) ==> {
             &&& program.wf()
-            &&& forall|v: i64| p.returns(v) ==> program.returns(v)
-            &&& forall|v: i64| program.returns(v) ==> p.returns(v)
+            &&& forall|v: i64| p.returns(v) <==> program.returns(v)
     } 
 {
     let mut code = Vec::new();
@@ -1349,8 +1355,9 @@ pub fn compile(p: &ast::Program) -> (res: Result<Program, CompileErr> )
             }
             Ok(program)
         },
-        // wf programs return on every path, so control never falls off the end.
-        Some(_) => Err(CompileErr::FallsOffEnd),
+        // `p.wf()` includes `stms_return`, so the program always returns and no block is
+        // left open.
+        Some(_) => unreached(),
     }
 }
 
