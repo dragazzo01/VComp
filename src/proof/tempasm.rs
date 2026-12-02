@@ -14,9 +14,7 @@ pub proof fn lemma_tempasm_compose(a: Seq<Instr>, b: Seq<Instr>, env: Set<Reg>, 
     decreases a.len(),
 {
     if a.len() == 0 {
-        assert(a + b =~= b);
     } else {
-        assert((a + b)[0] == a[0]);
         assert((a + b).drop_first() =~= a.drop_first() + b);
         lemma_tempasm_compose(a.drop_first(), b, env.insert(a[0].dst()), a[0].step(regs));
     }
@@ -32,7 +30,6 @@ pub proof fn lemma_tempasm_push(p: Seq<Instr>, i: Instr, env: Set<Reg>, regs: Ma
 {
     assert(p.push(i) =~= p + seq![i]);
     // Unfolding a one-instruction sequence takes two steps: the instruction, then the empty rest.
-    assert(seq![i].drop_first() =~= Seq::<Instr>::empty());
     reveal_with_fuel(defined, 2);
     reveal_with_fuel(exec_instrs, 2);
     reveal_with_fuel(wf_instrs, 2);
@@ -46,7 +43,6 @@ pub proof fn lemma_tempasm_defined_dom(p: Seq<Instr>, regs: Map<Reg, i64>)
     decreases p.len(),
 {
     if p.len() > 0 {
-        assert(p[0].step(regs).dom() =~= regs.dom().insert(p[0].dst()));
         lemma_tempasm_defined_dom(p.drop_first(), p[0].step(regs));
     }
 }
@@ -89,6 +85,18 @@ pub open spec fn run_at(p: Program, l: Label, k: int, regs: Map<Reg, i64>, fuel:
     }
 }
 
+/// More fuel never changes a result from a position, as for `Program::run`.
+pub proof fn lemma_run_at_mono(p: Program, l: Label, k: int, regs: Map<Reg, i64>, fuel: nat, fuel2: nat)
+    requires fuel <= fuel2,
+    ensures run_at(p, l, k, regs, fuel) matches Some(v) ==> run_at(p, l, k, regs, fuel2) == Some(v),
+{
+    if fuel > 0 && l < p.blocks.len() {
+        let r = exec_instrs(p.blocks[l as int].instrs@.skip(k), regs);
+        let t = next_label(p.blocks[l as int].term, r);
+        lemma_fuel_monotanicity(p, t, r, (fuel - 1) as nat, (fuel2 - 1) as nat);
+    }
+}
+
 /// Position `(l0, k0)` with registers `r0` leads to `(l1, k1)` with `r1` after exactly `c`
 /// block transfers: whatever happens from there with `fuel` happens from here with `fuel + c`.
 pub open spec fn reach(
@@ -122,9 +130,6 @@ pub proof fn lemma_reach_trans(
     ensures reach(p, l0, k0, r0, l2, k2, r2, c1 + c2),
 {
     assert forall|fuel: nat| #[trigger] run_at(p, l2, k2, r2, fuel) == run_at(p, l0, k0, r0, fuel + (c1 + c2)) by {
-        assert(run_at(p, l2, k2, r2, fuel) == run_at(p, l1, k1, r1, fuel + c2));
-        assert(run_at(p, l1, k1, r1, (fuel + c2) as nat) == run_at(p, l0, k0, r0, (fuel + c2 + c1) as nat));
-        assert(fuel + (c1 + c2) == fuel + c2 + c1);
     }
 }
 
@@ -162,7 +167,6 @@ pub proof fn lemma_reach_term(p: Program, l: Label, regs: Map<Reg, i64>)
               next_label(p.blocks[l as int].term, regs), 0, regs, 1),
 {
     let n = p.blocks[l as int].instrs@.len() as int;
-    assert(p.blocks[l as int].instrs@.skip(n) =~= Seq::<Instr>::empty());
     let t = next_label(p.blocks[l as int].term, regs);
     assert forall|fuel: nat| #[trigger] run_at(p, t, 0, regs, fuel) == run_at(p, l, n, regs, fuel + 1) by {
         lemma_run_at_start(p, t, regs, fuel);
@@ -178,7 +182,6 @@ pub proof fn lemma_run_at_ret(p: Program, l: Label, regs: Map<Reg, i64>, o: Oper
         run_at(p, l, p.blocks[l as int].instrs@.len() as int, regs, 1) == Some(o.eval(regs)),
 {
     let n = p.blocks[l as int].instrs@.len() as int;
-    assert(p.blocks[l as int].instrs@.skip(n) =~= Seq::<Instr>::empty());
 }
 
 } // verus!

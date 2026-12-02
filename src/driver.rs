@@ -46,8 +46,8 @@ pub fn compile_ast(ast: &ast::Program, names: &Names) -> (r: Result<Program, Com
     ensures
         ast.wf() ==> (r matches Ok(program) ==> {
             &&& program.wf()
-            // Same result: whatever value the source returns, the compiled program returns too.
-            &&& forall|v: i64| ast.returns(v) ==> program.returns(v)
+            // Same behavior: each returns `v` iff the other does, so one diverges iff the other does.
+            &&& forall|v: i64| ast.returns(v) <==> program.returns(v)
         }),
 {
     if let Err(e) = typecheck(ast) {
