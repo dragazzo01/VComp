@@ -10,6 +10,7 @@ use crate::frontend::typecheck::{typecheck, WFError};
 use crate::ir::ast;
 use crate::ir::name::{Name, Names};
 use crate::ir::tempasm::Program;
+use crate::opt::optimize;
 use crate::translate::compile::{compile, CompileErr};
 
 use vstd::prelude::*;
@@ -53,12 +54,13 @@ pub fn compile_ast(ast: &ast::Program, names: &Names) -> (r: Result<Program, Com
     if let Err(e) = typecheck(ast) {
         return Err(wf_error(names, e));
     }
-    assume(false);
     match compile(ast) {
-        Ok(prog) => Ok(prog),
+        Ok(mut prog) => {
+            optimize(&mut prog);
+            Ok(prog)
+        },
         Err(CompileErr::TooManyRegs) => Err(CompileError::TooManyRegs),
     }
-    
 }
 
 fn wf_error(names: &Names, e: WFError) -> CompileError {
