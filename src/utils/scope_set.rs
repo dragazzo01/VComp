@@ -140,19 +140,18 @@ impl<T: Key> ScopeSet<T> {
             final(self).depth() == old(self).depth(),
             forall|d: int| d < old(self).depth() ==> #[trigger] final(self).view_at(d) == old(self).view_at(d),
     {
-        let ghost old_self = *self;
         let mut scope = self.0.pop().unwrap();
         let ghost s = scope@;
         scope.push(x);
         self.0.push(scope);
         proof {
             // Every scope but the innermost is untouched, so `view_at(d)` is too for `d < depth`.
-            assert forall|d: int| d < old_self.depth() implies #[trigger] self.view_at(d) == old_self.view_at(d) by {
-                self.lemma_view_at_agree(&old_self, d);
+            assert forall|d: int| d < old(self).depth() implies #[trigger] self.view_at(d) == old(self).view_at(d) by {
+                self.lemma_view_at_agree(&old(self), d);
             }
             // The view is `view_at(n - 1)`, unchanged, plus the innermost scope, which gained `x`.
-            let n = old_self.0@.len() as int;
-            assert(self.view_at(n - 1) == old_self.view_at(n - 1));
+            let n = old(self).0@.len() as int;
+            assert(self.view_at(n - 1) == old(self).view_at(n - 1));
             s.lemma_push_to_set_commute(x);
         }
     }
@@ -164,16 +163,15 @@ impl<T: Key> ScopeSet<T> {
             final(self).depth() == old(self).depth() + 1,
             forall|d: int| d <= old(self).depth() ==> #[trigger] final(self).view_at(d) == old(self).view_at(d),
     {
-        let ghost old_self = *self;
         self.0.push(Vec::new());
         proof {
             // The old scopes are all still there, so `view_at(d)` is unchanged up to the old depth.
-            assert forall|d: int| d <= old_self.depth() implies #[trigger] self.view_at(d) == old_self.view_at(d) by {
-                self.lemma_view_at_agree(&old_self, d);
+            assert forall|d: int| d <= old(self).depth() implies #[trigger] self.view_at(d) == old(self).view_at(d) by {
+                self.lemma_view_at_agree(&old(self), d);
             }
             // The view is `view_at(n)`, unchanged, plus the new innermost scope, which is empty.
-            let n = old_self.0@.len() as int;
-            assert(self.view_at(n) == old_self.view_at(n));
+            let n = old(self).0@.len() as int;
+            assert(self.view_at(n) == old(self).view_at(n));
         }
     }
 
@@ -186,12 +184,11 @@ impl<T: Key> ScopeSet<T> {
             final(self).depth() == old(self).depth() - 1,
             forall|d: int| d <= final(self).depth() ==> #[trigger] final(self).view_at(d) == old(self).view_at(d),
     {
-        let ghost old_self = *self;
         let _ = self.0.pop();
         proof {
             // The remaining scopes are the old outermost ones, unchanged.
-            assert forall|d: int| d <= self.depth() implies #[trigger] self.view_at(d) == old_self.view_at(d) by {
-                self.lemma_view_at_agree(&old_self, d);
+            assert forall|d: int| d <= self.depth() implies #[trigger] self.view_at(d) == old(self).view_at(d) by {
+                self.lemma_view_at_agree(&old(self), d);
             }
         }
     }

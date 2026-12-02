@@ -76,23 +76,21 @@ fn typecheck_stmt(p: &Statement, env: &mut NameSet, mut_env: &mut NameSet) -> (r
             // Each scoped part: `drop_scope` gives back `view_at(depth)` of the state before
             // `create_scope` (the inner call keeps the outer scopes), and `lemma_view` says
             // that is the whole view.
-            let ghost (e0, m0) = (*env, *mut_env);
             env.create_scope();
             mut_env.create_scope();
             let r = typecheck_stmt(then, env, mut_env);
             env.drop_scope();
             mut_env.drop_scope();
-            proof { e0.lemma_view(); m0.lemma_view(); }
+            proof { old(env).lemma_view(); old(mut_env).lemma_view(); }
             r?;
             match els {
                 Some(els) => {
-                    let ghost (e1, m1) = (*env, *mut_env);
                     env.create_scope();
                     mut_env.create_scope();
                     let r = typecheck_stmt(els, env, mut_env);
                     env.drop_scope();
                     mut_env.drop_scope();
-                    proof { e1.lemma_view(); m1.lemma_view(); }
+                    proof { old(env).lemma_view(); old(mut_env).lemma_view(); }
                     r
                 },
                 None => Ok(())
@@ -100,23 +98,21 @@ fn typecheck_stmt(p: &Statement, env: &mut NameSet, mut_env: &mut NameSet) -> (r
         },
         Statement::While(cond, body) => {
             typecheck_expr(cond, env, mut_env)?;
-            let ghost (e0, m0) = (*env, *mut_env);
             env.create_scope();
             mut_env.create_scope();
             let r = typecheck_stmt(body, env, mut_env);
             env.drop_scope();
             mut_env.drop_scope();
-            proof { e0.lemma_view(); m0.lemma_view(); }
+            proof { old(env).lemma_view(); old(mut_env).lemma_view(); }
             r
         },
         Statement::Block(body) => {
-            let ghost (e0, m0) = (*env, *mut_env);
             env.create_scope();
             mut_env.create_scope();
             let r = typecheck_stmts(body, env, mut_env);
             env.drop_scope();
             mut_env.drop_scope();
-            proof { e0.lemma_view(); m0.lemma_view(); }
+            proof { old(env).lemma_view(); old(mut_env).lemma_view(); }
             r
         },
     }

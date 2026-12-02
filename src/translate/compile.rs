@@ -103,8 +103,6 @@ spec fn scope_regs(tab: Map<Name, Reg>) -> Set<Reg> {
 /// Reserves the next label for a block that `seal` fills in later. Labels are indices into
 /// `code`, so a branch can name its targets before their code exists. `ins` gets the new
 /// block's entry set at the same time, so it always has one entry per block.
-// `ins` is only written in a `proof` block, which plain `cargo build` erases.
-#[cfg_attr(not(verus_only), allow(unused_variables))]
 fn open_block(
     code: &mut Vec<BasicBlock>,
     ins: &mut Ghost<Seq<Set<Reg>>>,
@@ -117,9 +115,9 @@ fn open_block(
 {
     let label = code.len();
     code.push(BasicBlock { instrs: Vec::new(), term: Terminator::Ret(Operand::Imm(0)) });
-    proof {
-        ins@ = ins@.push(entry);
-    }
+    // An exec assignment of a ghost value (not a `proof` block), so it survives erasure and
+    // plain `cargo build` still sees `ins` used.
+    *ins = Ghost(ins@.push(entry));
     OpenBlock { label, instrs: Vec::new() }
 }
 
