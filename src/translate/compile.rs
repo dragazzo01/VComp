@@ -631,9 +631,6 @@ fn compile_decl(
         stmt_post(s, sc, old(tab)@, final(tab)@, *old(next), *final(next), code, code, cur, res),
         res is Ok ==> scopes_kept(*old(tab), *final(tab)),
 {
-    let ghost code0 = code;
-    let ghost tab0 = tab@;
-    let ghost next0 = *next;
     let ghost l = cur.label;
     let ghost k0 = cur.instrs@.len() as int;
     let mut cur = cur;
@@ -658,18 +655,18 @@ fn compile_decl(
         let k2 = i2.len() as int;
         let new = i2.subrange(k0, k2);
         assert(tab@.dom() =~= names(s.declare(sc)));
-        assert forall|p: Program| #[trigger] fills(p, code, code0.len() as int, l, Some(cur)) implies
-            stmt_sim(p, s, tab0, tab@, l, k0, pos(Some(cur))) by {
+        assert forall|p: Program| #[trigger] fills(p, code, code.len() as int, l, Some(cur)) implies
+            stmt_sim(p, s, old(tab)@, tab@, l, k0, pos(Some(cur))) by {
             reveal(fills);
             reveal(stmt_sim);
             assert(p.blocks@[l as int].instrs@.subrange(k0, k2) =~= new);
-            assert forall|env: Map<Name, i64>, regs: Map<Reg, i64>, f: nat| env_agree(tab0, env, regs) implies
+            assert forall|env: Map<Name, i64>, regs: Map<Reg, i64>, f: nat| env_agree(old(tab)@, env, regs) implies
                 #[trigger] outcome_sim(p, s.step(env, f), tab@, l, k0, regs, pos(Some(cur)), f, stmt_size(s)) by {
                 if f > 0 {
                     let re = exec_instrs(i1.skip(k0), regs);
                     lemma_reach_instrs(p, l, k0, k2, regs);
                     let r2 = exec_instrs(new, regs);
-                    if d < next0 {
+                    if d < *old(next) {
                         let mv = Instr::Move { dst: r, src: Operand::Temp(d) };
                         assert(new =~= i1.skip(k0) + seq![mv]);
                         lemma_tempasm_compose(i1.skip(k0), seq![mv], regs);
@@ -679,7 +676,7 @@ fn compile_decl(
                     assert forall|x: Name| #[trigger] tab@.contains_key(x) implies
                         r2.get(tab@[x]).unwrap_or(0) == env1.get(x).unwrap_or(0) by {
                         if x != decl.name {
-                            assert(r2.get(tab0[x]) == re.get(tab0[x]));
+                            assert(r2.get(old(tab)@[x]) == re.get(old(tab)@[x]));
                         }
                     }
                 }
@@ -706,8 +703,6 @@ fn compile_assign(
         stmt_post(s, sc, old(tab)@, final(tab)@, *old(next), *final(next), code, code, cur, res),
         res is Ok ==> scopes_kept(*old(tab), *final(tab)),
 {
-    let ghost code0 = code;
-    let ghost tab0 = tab@;
     let ghost l = cur.label;
     let ghost k0 = cur.instrs@.len() as int;
     let mut cur = cur;
@@ -726,12 +721,12 @@ fn compile_assign(
         let k2 = i2.len() as int;
         let new = i2.subrange(k0, k2);
         assert(new =~= i1.skip(k0) + seq![i]);
-        assert forall|p: Program| #[trigger] fills(p, code, code0.len() as int, l, Some(cur)) implies
-            stmt_sim(p, s, tab0, tab@, l, k0, pos(Some(cur))) by {
+        assert forall|p: Program| #[trigger] fills(p, code, code.len() as int, l, Some(cur)) implies
+            stmt_sim(p, s, old(tab)@, tab@, l, k0, pos(Some(cur))) by {
             reveal(fills);
             reveal(stmt_sim);
             assert(p.blocks@[l as int].instrs@.subrange(k0, k2) =~= new);
-            assert forall|env: Map<Name, i64>, regs: Map<Reg, i64>, f: nat| env_agree(tab0, env, regs) implies
+            assert forall|env: Map<Name, i64>, regs: Map<Reg, i64>, f: nat| env_agree(old(tab)@, env, regs) implies
                 #[trigger] outcome_sim(p, s.step(env, f), tab@, l, k0, regs, pos(Some(cur)), f, stmt_size(s)) by {
                 if f > 0 {
                     let re = exec_instrs(i1.skip(k0), regs);
@@ -744,7 +739,7 @@ fn compile_assign(
                         r2.get(tab@[y]).unwrap_or(0) == env1.get(y).unwrap_or(0) by {
                         if y != *x {
                             // Distinct variables, distinct registers.
-                            assert(re.get(tab0[y]) == regs.get(tab0[y]));
+                            assert(re.get(old(tab)@[y]) == regs.get(old(tab)@[y]));
                         }
                     }
                 }
@@ -771,8 +766,6 @@ fn compile_return(
         stmt_post(s, sc, old(tab)@, final(tab)@, *old(next), *final(next), old(code)@, final(code)@, cur, res),
         res is Ok ==> scopes_kept(*old(tab), *final(tab)),
 {
-    let ghost code0 = code@;
-    let ghost tab0 = tab@;
     let ghost l = cur.label;
     let ghost k0 = cur.instrs@.len() as int;
     let mut cur = cur;
@@ -782,12 +775,12 @@ fn compile_return(
     seal(code, cur, Terminator::Ret(Operand::Temp(d)));
     proof {
         let k1 = i1.len() as int;
-        assert forall|p: Program| #[trigger] fills(p, code@, code0.len() as int, l, None) implies
-            stmt_sim(p, s, tab0, tab@, l, k0, pos(None)) by {
+        assert forall|p: Program| #[trigger] fills(p, code@, old(code)@.len() as int, l, None) implies
+            stmt_sim(p, s, old(tab)@, tab@, l, k0, pos(None)) by {
             reveal(fills);
             reveal(stmt_sim);
-            assert(owns(code0.len() as int, code@.len() as int, l, None, l as int));
-            assert forall|env: Map<Name, i64>, regs: Map<Reg, i64>, f: nat| env_agree(tab0, env, regs) implies
+            assert(owns(old(code)@.len() as int, code@.len() as int, l, None, l as int));
+            assert forall|env: Map<Name, i64>, regs: Map<Reg, i64>, f: nat| env_agree(old(tab)@, env, regs) implies
                 #[trigger] outcome_sim(p, s.step(env, f), tab@, l, k0, regs, pos(None), f, stmt_size(s)) by {
                 if f > 0 {
                     let re = exec_instrs(i1.skip(k0), regs);
@@ -819,37 +812,30 @@ fn compile_block(
         res is Ok ==> scopes_kept(*old(tab), *final(tab)),
     decreases s, 0nat,
 {
-    let ghost code0 = code@;
-    let ghost tab0 = tab@;
-    let ghost l = cur.label;
-    let ghost k0 = cur.instrs@.len() as int;
     // The body's names go in a scope of their own, which closes after it.
-    let ghost t0 = *tab;
     tab.create_scope();
     let r1 = compile_stmts(body, tab, next, code, Ghost(sc), cur)?;
     let ghost inner = tab@;
     tab.drop_scope();
     proof {
-        t0.lemma_view();
-        {
-            assert forall|p: Program| #[trigger] fills(p, code@, code0.len() as int, l, r1) implies
-                stmt_sim(p, s, tab0, tab@, l, k0, pos(r1)) by {
-                reveal(stmt_sim);
-                reveal(stms_sim);
-                assert forall|env: Map<Name, i64>, regs: Map<Reg, i64>, f: nat| env_agree(tab0, env, regs) implies
-                    #[trigger] outcome_sim(p, s.step(env, f), tab@, l, k0, regs, pos(r1), f, stmt_size(s)) by {
-                    if f > 0 {
-                        let f1 = (f - 1) as nat;
-                        assert(outcome_sim(p, ast::exec_stms(body@, env, f1), inner, l, k0, regs, pos(r1), f1, stms_size(body@)));
-                        match ast::exec_stms(body@, env, f1) {
-                            ast::Outcome::Normal(env1) => {
-                                let (l1, k1) = pos(r1).unwrap();
-                                let (r2, c): (Map<Reg, i64>, nat) = choose|r2: Map<Reg, i64>, c: nat|
-                                    env_agree(inner, env1, r2) && #[trigger] reach(p, l, k0, regs, l1, k1, r2, c);
-                                lemma_agree_submap(tab0, inner, env1, r2);
-                            },
-                            _ => {},
-                        }
+        old(tab).lemma_view();
+        assert forall|p: Program| #[trigger] fills(p, code@, old(code)@.len() as int, cur.label, r1) implies
+            stmt_sim(p, s, old(tab)@, tab@, cur.label, cur.instrs@.len() as int, pos(r1)) by {
+            reveal(stmt_sim);
+            reveal(stms_sim);
+            assert forall|env: Map<Name, i64>, regs: Map<Reg, i64>, f: nat| env_agree(old(tab)@, env, regs) implies
+                #[trigger] outcome_sim(p, s.step(env, f), tab@, cur.label, cur.instrs@.len() as int, regs, pos(r1), f, stmt_size(s)) by {
+                if f > 0 {
+                    let f1 = (f - 1) as nat;
+                    assert(outcome_sim(p, ast::exec_stms(body@, env, f1), inner, cur.label, cur.instrs@.len() as int, regs, pos(r1), f1, stms_size(body@)));
+                    match ast::exec_stms(body@, env, f1) {
+                        ast::Outcome::Normal(env1) => {
+                            let (l1, k1) = pos(r1).unwrap();
+                            let (r2, c): (Map<Reg, i64>, nat) = choose|r2: Map<Reg, i64>, c: nat|
+                                env_agree(inner, env1, r2) && #[trigger] reach(p, cur.label, cur.instrs@.len() as int, regs, l1, k1, r2, c);
+                            lemma_agree_submap(old(tab)@, inner, env1, r2);
+                        },
+                        _ => {},
                     }
                 }
             }
@@ -880,9 +866,6 @@ fn compile_if(
         res is Ok ==> scopes_kept(*old(tab), *final(tab)),
     decreases s, 0nat,
 {
-    let ghost code0 = code@;
-    let ghost tab0 = tab@;
-    let ghost next0 = *next;
     let ghost l = cur.label;
     let ghost k0 = cur.instrs@.len() as int;
     let mut cur = cur;
@@ -891,18 +874,15 @@ fn compile_if(
     let then_b = open_block(code);
     let then_l = then_b.label;
     let ghost code_t0 = code@;
-    let ghost t0 = *tab;
     tab.create_scope();
     let then_end = compile_stmt(then, tab, next, code, Ghost(sc), then_b)?;
     let ghost then_tab = tab@;
     tab.drop_scope();
-    proof { t0.lemma_view(); }
+    proof { old(tab).lemma_view(); }
     let ghost code_t1 = code@;
-    let ghost then_pos = pos(then_end);
     match els {
         None => {
             let join = open_block(code);
-            let ghost join_l = join.label;
             seal(code, cur, Terminator::Branch(Operand::Temp(c), then_l, join.label));
             match then_end {
                 Some(t) => seal(code, t, Terminator::Jump(join.label)),
@@ -910,11 +890,11 @@ fn compile_if(
             }
             proof {
                 let out = pos(Some(join));
-                assert forall|p: Program| #[trigger] fills(p, code@, code0.len() as int, l, Some(join)) implies
-                    stmt_sim(p, s, tab0, tab@, l, k0, out) by {
+                assert forall|p: Program| #[trigger] fills(p, code@, old(code)@.len() as int, l, Some(join)) implies
+                    stmt_sim(p, s, old(tab)@, tab@, l, k0, out) by {
                     reveal(fills);
                     let cf = code@;
-                    let lo = code0.len() as int;
+                    let lo = old(code)@.len() as int;
                     assert(owns(lo, cf.len() as int, l, Some(join), l as int));
                     // The arm's own fill condition follows from ours.
                     assert forall|m: int| #[trigger] owns(code_t0.len() as int, code_t1.len() as int, then_l, then_end, m) implies
@@ -926,8 +906,8 @@ fn compile_if(
                         assert(owns(lo, cf.len() as int, l, Some(join), t.label as int));
                     }
                     assert(fills(p, code_t1, code_t0.len() as int, then_l, then_end));
-                    lemma_if_sim(p, *cond, *then, *els, tab0, next0, l, k0, c,
-                        then_l, then_tab, then_pos, join_l, then_tab, None, join_l, out);
+                    lemma_if_sim(p, *cond, *then, *els, old(tab)@, *old(next), l, k0, c,
+                        then_l, then_tab, pos(then_end), join.label, then_tab, None, join.label, out);
                 }
             }
             Ok(Some(join))
@@ -943,15 +923,14 @@ fn compile_if(
             tab.drop_scope();
             proof { t1.lemma_view(); }
             let ghost code_e1 = code@;
-            let ghost else_pos = pos(else_end);
             seal(code, cur, Terminator::Branch(Operand::Temp(c), then_l, else_l));
             if then_end.is_none() && else_end.is_none() {
                 proof {
-                    assert forall|p: Program| #[trigger] fills(p, code@, code0.len() as int, l, None) implies
-                        stmt_sim(p, s, tab0, tab@, l, k0, None) by {
+                    assert forall|p: Program| #[trigger] fills(p, code@, old(code)@.len() as int, l, None) implies
+                        stmt_sim(p, s, old(tab)@, tab@, l, k0, None) by {
                         reveal(fills);
                         let cf = code@;
-                        let lo = code0.len() as int;
+                        let lo = old(code)@.len() as int;
                         assert(owns(lo, cf.len() as int, l, None, l as int));
                         assert forall|m: int| #[trigger] owns(code_t0.len() as int, code_t1.len() as int, then_l, then_end, m) implies
                             p.blocks@[m] == code_t1[m] by {
@@ -963,14 +942,13 @@ fn compile_if(
                         }
                         assert(fills(p, code_t1, code_t0.len() as int, then_l, then_end));
                         assert(fills(p, code_e1, code_e0.len() as int, else_l, else_end));
-                        lemma_if_sim(p, *cond, *then, *els, tab0, next0, l, k0, c,
-                            then_l, then_tab, then_pos, else_l, else_tab, else_pos, 0, None);
+                        lemma_if_sim(p, *cond, *then, *els, old(tab)@, *old(next), l, k0, c,
+                            then_l, then_tab, pos(then_end), else_l, else_tab, pos(else_end), 0, None);
                     }
                 }
                 return Ok(None);
             }
             let join = open_block(code);
-            let ghost join_l = join.label;
             match then_end {
                 Some(t) => seal(code, t, Terminator::Jump(join.label)),
                 None => {},
@@ -981,11 +959,11 @@ fn compile_if(
             }
             proof {
                 let out = pos(Some(join));
-                assert forall|p: Program| #[trigger] fills(p, code@, code0.len() as int, l, Some(join)) implies
-                    stmt_sim(p, s, tab0, tab@, l, k0, out) by {
+                assert forall|p: Program| #[trigger] fills(p, code@, old(code)@.len() as int, l, Some(join)) implies
+                    stmt_sim(p, s, old(tab)@, tab@, l, k0, out) by {
                     reveal(fills);
                     let cf = code@;
-                    let lo = code0.len() as int;
+                    let lo = old(code)@.len() as int;
                     assert(owns(lo, cf.len() as int, l, Some(join), l as int));
                     assert forall|m: int| #[trigger] owns(code_t0.len() as int, code_t1.len() as int, then_l, then_end, m) implies
                         p.blocks@[m] == code_t1[m] by {
@@ -1005,8 +983,8 @@ fn compile_if(
                     }
                     assert(fills(p, code_t1, code_t0.len() as int, then_l, then_end));
                     assert(fills(p, code_e1, code_e0.len() as int, else_l, else_end));
-                    lemma_if_sim(p, *cond, *then, *els, tab0, next0, l, k0, c,
-                        then_l, then_tab, then_pos, else_l, else_tab, else_pos, join_l, out);
+                    lemma_if_sim(p, *cond, *then, *els, old(tab)@, *old(next), l, k0, c,
+                        then_l, then_tab, pos(then_end), else_l, else_tab, pos(else_end), join.label, out);
                 }
             }
             Ok(Some(join))
@@ -1036,68 +1014,59 @@ fn compile_while(
         res is Ok ==> scopes_kept(*old(tab), *final(tab)),
     decreases s, 0nat,
 {
-    let ghost code0 = code@;
-    let ghost tab0 = tab@;
-    let ghost next0 = *next;
-    let ghost l = cur.label;
-    let ghost k0 = cur.instrs@.len() as int;
     let mut header = open_block(code);
     let header_l = header.label;
     seal(code, cur, Terminator::Jump(header_l));
     let (c, n) = compile_expr(cond, tab, *next, &mut header.instrs)?;
     *next = n;
-    let ghost hi = header.instrs@;
     let body_b = open_block(code);
     let body_l = body_b.label;
     let ghost code_b0 = code@;
-    let ghost t0 = *tab;
     tab.create_scope();
     let body_end = compile_stmt(body, tab, next, code, Ghost(sc), body_b)?;
     let ghost body_tab = tab@;
     tab.drop_scope();
-    proof { t0.lemma_view(); }
+    proof { old(tab).lemma_view(); }
     let ghost code_b1 = code@;
-    let ghost body_pos = pos(body_end);
     match body_end {
         Some(end) => seal(code, end, Terminator::Jump(header_l)),
         None => {},
     }
     let exit = open_block(code);
-    let ghost exit_l = exit.label;
     seal(code, header, Terminator::Branch(Operand::Temp(c), body_l, exit.label));
     proof {
         let out = pos(Some(exit));
-        assert(hi.skip(0) =~= hi);
-        assert forall|p: Program| #[trigger] fills(p, code@, code0.len() as int, l, Some(exit)) implies
-            stmt_sim(p, s, tab0, tab@, l, k0, out) by {
+        assert(header.instrs@.skip(0) =~= header.instrs@);
+        assert forall|p: Program| #[trigger] fills(p, code@, old(code)@.len() as int, cur.label, Some(exit)) implies
+            stmt_sim(p, s, old(tab)@, tab@, cur.label, cur.instrs@.len() as int, out) by {
             reveal(fills);
             let cf = code@;
-            let lo = code0.len() as int;
-            assert(owns(lo, cf.len() as int, l, Some(exit), l as int));
-            assert(owns(lo, cf.len() as int, l, Some(exit), header_l as int));
+            let lo = old(code)@.len() as int;
+            assert(owns(lo, cf.len() as int, cur.label, Some(exit), cur.label as int));
+            assert(owns(lo, cf.len() as int, cur.label, Some(exit), header_l as int));
             assert forall|m: int| #[trigger] owns(code_b0.len() as int, code_b1.len() as int, body_l, body_end, m) implies
                 p.blocks@[m] == code_b1[m] by {
-                assert(owns(lo, cf.len() as int, l, Some(exit), m));
+                assert(owns(lo, cf.len() as int, cur.label, Some(exit), m));
             }
             if body_end is Some {
                 let t = body_end.unwrap();
-                assert(owns(lo, cf.len() as int, l, Some(exit), t.label as int));
+                assert(owns(lo, cf.len() as int, cur.label, Some(exit), t.label as int));
             }
             assert(fills(p, code_b1, code_b0.len() as int, body_l, body_end));
             reveal(stmt_sim);
-            assert forall|env: Map<Name, i64>, regs: Map<Reg, i64>, f: nat| env_agree(tab0, env, regs) implies
-                #[trigger] outcome_sim(p, s.step(env, f), tab@, l, k0, regs, out, f, stmt_size(s)) by {
+            assert forall|env: Map<Name, i64>, regs: Map<Reg, i64>, f: nat| env_agree(old(tab)@, env, regs) implies
+                #[trigger] outcome_sim(p, s.step(env, f), tab@, cur.label, cur.instrs@.len() as int, regs, out, f, stmt_size(s)) by {
                 // `cur` jumps straight to the header, then the loop runs from there.
-                lemma_reach_term(p, l, regs);
-                lemma_while_sim(p, *cond, *body, tab0, next0, header_l, c, body_l, body_tab, body_pos, exit_l, f);
-                assert(outcome_sim(p, s.step(env, f), tab0, header_l, 0, regs, out, f, stmt_size(s)));
+                lemma_reach_term(p, cur.label, regs);
+                lemma_while_sim(p, *cond, *body, old(tab)@, *old(next), header_l, c, body_l, body_tab, pos(body_end), exit.label, f);
+                assert(outcome_sim(p, s.step(env, f), old(tab)@, header_l, 0, regs, out, f, stmt_size(s)));
                 match s.step(env, f) {
                     ast::Outcome::Normal(env1) => {
                         let (r1, c1): (Map<Reg, i64>, nat) = choose|r1: Map<Reg, i64>, c1: nat|
-                            env_agree(tab0, env1, r1) && #[trigger] reach(p, header_l, 0, regs, exit_l, 0, r1, c1);
-                        lemma_reach_trans(p, l, k0, regs, header_l, 0, regs, exit_l, 0, r1, 1, c1);
+                            env_agree(old(tab)@, env1, r1) && #[trigger] reach(p, header_l, 0, regs, exit.label, 0, r1, c1);
+                        lemma_reach_trans(p, cur.label, cur.instrs@.len() as int, regs, header_l, 0, regs, exit.label, 0, r1, 1, c1);
                     },
-                    ast::Outcome::OutOfFuel => lemma_no_result_prefix(p, l, k0, regs, header_l, 0, regs, 1, f - stmt_size(s)),
+                    ast::Outcome::OutOfFuel => lemma_no_result_prefix(p, cur.label, cur.instrs@.len() as int, regs, header_l, 0, regs, 1, f - stmt_size(s)),
                     ast::Outcome::Returned(_) => {},
                 }
             }
@@ -1145,16 +1114,14 @@ fn compile_stmts(
         },
     decreases stmts@, 0nat,
 {
-    let ghost code0 = code@;
-    let ghost tab0 = tab@;
     let ghost l = cur.label;
     let ghost k0 = cur.instrs@.len() as int;
     if stmts.len() == 0 {
         proof {
-            assert forall|p: Program| #[trigger] fills(p, code@, code0.len() as int, l, Some(cur)) implies
-                stms_sim(p, stmts@, tab0, tab@, l, k0, pos(Some(cur))) by {
+            assert forall|p: Program| #[trigger] fills(p, code@, old(code)@.len() as int, l, Some(cur)) implies
+                stms_sim(p, stmts@, old(tab)@, tab@, l, k0, pos(Some(cur))) by {
                 reveal(stms_sim);
-                assert forall|env: Map<Name, i64>, regs: Map<Reg, i64>, f: nat| env_agree(tab0, env, regs) implies
+                assert forall|env: Map<Name, i64>, regs: Map<Reg, i64>, f: nat| env_agree(old(tab)@, env, regs) implies
                     #[trigger] outcome_sim(p, ast::exec_stms(stmts@, env, f), tab@, l, k0, regs, pos(Some(cur)), f, stms_size(stmts@)) by {
                     lemma_reach_refl(p, l, k0, regs);
                 }
@@ -1170,11 +1137,11 @@ fn compile_stmts(
     match r1 {
         None => {
             proof {
-                assert forall|p: Program| #[trigger] fills(p, code@, code0.len() as int, l, None) implies
-                    stms_sim(p, stmts@, tab0, tab@, l, k0, None) by {
+                assert forall|p: Program| #[trigger] fills(p, code@, old(code)@.len() as int, l, None) implies
+                    stms_sim(p, stmts@, old(tab)@, tab@, l, k0, None) by {
                     reveal(stmt_sim);
                     reveal(stms_sim);
-                    assert forall|env: Map<Name, i64>, regs: Map<Reg, i64>, f: nat| env_agree(tab0, env, regs) implies
+                    assert forall|env: Map<Name, i64>, regs: Map<Reg, i64>, f: nat| env_agree(old(tab)@, env, regs) implies
                         #[trigger] outcome_sim(p, ast::exec_stms(stmts@, env, f), tab@, l, k0, regs, None, f, stms_size(stmts@)) by {
                         assert(outcome_sim(p, s0.step(env, f), tab1, l, k0, regs, None, f, stmt_size(s0)));
                     }
@@ -1190,10 +1157,10 @@ fn compile_stmts(
                 if r2 is Ok {
                     let r2v = r2->Ok_0;
                     let code2 = code@;
-                    let lo = code0.len() as int;
+                    let lo = old(code)@.len() as int;
                     let lo1 = code1.len() as int;
                     assert forall|p: Program| #[trigger] fills(p, code2, lo, l, r2v) implies
-                        stms_sim(p, stmts@, tab0, tab@, l, k0, pos(r2v)) by {
+                        stms_sim(p, stmts@, old(tab)@, tab@, l, k0, pos(r2v)) by {
                         reveal(fills);
                         // The rest's fill condition: it owns a subset of what we own.
                         assert forall|m: int| #[trigger] owns(lo1, code2.len() as int, bl, r2v, m) implies
@@ -1213,7 +1180,7 @@ fn compile_stmts(
                         assert(fills(p, code1, lo, l, Some(b)));
                         reveal(stmt_sim);
                         reveal(stms_sim);
-                        assert forall|env: Map<Name, i64>, regs: Map<Reg, i64>, f: nat| env_agree(tab0, env, regs) implies
+                        assert forall|env: Map<Name, i64>, regs: Map<Reg, i64>, f: nat| env_agree(old(tab)@, env, regs) implies
                             #[trigger] outcome_sim(p, ast::exec_stms(stmts@, env, f), tab@, l, k0, regs, pos(r2v), f, stms_size(stmts@)) by {
                             assert(outcome_sim(p, s0.step(env, f), tab1, l, k0, regs, Some((bl, bk)), f, stmt_size(s0)));
                             match s0.step(env, f) {
