@@ -1036,7 +1036,6 @@ fn compile_while(
         res is Ok ==> scopes_kept(*old(tab), *final(tab)),
     decreases s, 0nat,
 {
-    let ghost code0 = code@;
     let ghost tab0 = tab@;
     let ghost next0 = *next;
     let ghost l = cur.label;
@@ -1068,11 +1067,11 @@ fn compile_while(
     proof {
         let out = pos(Some(exit));
         assert(hi.skip(0) =~= hi);
-        assert forall|p: Program| #[trigger] fills(p, code@, code0.len() as int, l, Some(exit)) implies
+        assert forall|p: Program| #[trigger] fills(p, code@, old(code)@.len() as int, l, Some(exit)) implies
             stmt_sim(p, s, tab0, tab@, l, k0, out) by {
             reveal(fills);
             let cf = code@;
-            let lo = code0.len() as int;
+            let lo = old(code)@.len() as int;
             assert(owns(lo, cf.len() as int, l, Some(exit), l as int));
             assert(owns(lo, cf.len() as int, l, Some(exit), header_l as int));
             assert forall|m: int| #[trigger] owns(code_b0.len() as int, code_b1.len() as int, body_l, body_end, m) implies

@@ -1,4 +1,5 @@
 //! Facts about three-address code semantics, independent of any particular pass.
+use crate::ir::tempasm::Terminator;
 // Everything here is ghost code, so the import only exists under Verus (`cfg(verus_only)`, declared in Cargo.toml).
 #[cfg(verus_only)]
 use crate::ir::tempasm::*;
@@ -185,18 +186,20 @@ pub open spec fn block_equiv(n: BasicBlock, o: BasicBlock) -> bool {
     }
 }
 
-// I this is not typechecking but basically what I want to say
-// pub open spec fn prog_equiv(n: Seq<BasicBlock>, o: Seq<BasicBlock>) -> bool {
-//     &&& Progam{n}.wf() <==> Progam{o}.wf()
-//     &&& forall|v: i64| (Program{n}.returns(v) <==> Program{o}.returns(v))
-// }
+pub open spec fn prog_equiv(n: Program, o: Program) -> bool {
+    &&& n.blocks.len() == o.blocks.len()
+    &&& forall|l: int| 0 <= l < o.blocks.len() ==>
+            block_equiv(#[trigger] n.blocks[l], o.blocks[l])
+}
 
-// pub proof fn lemma_equiv_preservation(p: Program, b: BasicBlock, i: int)
-//     requires block_equiv(p.blocks[i], b)
-//     ensures prog_equiv(p@.set(i, b), p@)
-// {
 
-// }
+pub proof fn lemma_block_equiv_targets(n: BasicBlock, o: BasicBlock)
+    requires block_equiv(n, o)
+    ensures forall|l : nat| o.term.wf(l) ==>  #[trigger] n.term.wf(l)
+{
+    assert(term_equiv(n.term, o.term, exec_instrs(o.instrs@, Map::empty())));
+}
+
 
 
 } // verus!

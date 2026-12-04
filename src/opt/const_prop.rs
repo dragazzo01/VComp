@@ -1,4 +1,4 @@
-use crate::ir::tempasm::{BasicBlock, Binop, Instr, Operand, Program, Reg, RegMap, Terminator};
+use crate::ir::tempasm::*;
 #[cfg(verus_only)]
 use crate::proof::tempasm::*;
 use vstd::prelude::*;
@@ -47,7 +47,7 @@ fn combine(op: &Binop, lhs: i64, rhs: i64) -> (r: Operand)
 
 #[verifier::external_body]
 fn prop_block(b: &mut BasicBlock)
-    ensures block_equiv(*final(b), *old(b))      
+    ensures block_equiv(*final(b), *old(b)),
 {
     // Every value in `map` is either a constant `Imm(c)` or the identity `Temp(r)` for its own
     // key `r`. Neither mentions another register, so no entry goes stale when some other
@@ -94,7 +94,6 @@ fn prop_block(b: &mut BasicBlock)
     }
 }
 
-#[verifier::external_body]
 pub fn local_prop(p: &mut Program)
     requires old(p).wf()
     ensures final(p).wf() && forall|v: i64| old(p).returns(v) <==> final(p).returns(v)
@@ -103,13 +102,19 @@ pub fn local_prop(p: &mut Program)
     while i < p.blocks.len()
         invariant 0 <= i <= p.blocks.len(),
                   p.wf(),
-                  forall|v : i64| p.returns(v) <==> old(p).returns(v)
+                  forall|v : i64| p.returns(v) <==> old(p).returns(v),
+                //   forall|j: int| 0 <= j < i ==> block_equiv(p.blocks[j], old(p).blocks[j]),
+                //   forall|j: int| i as int <= j < p.blocks.len() ==> p.blocks[j] == old(p).blocks[j],
+
         decreases p.blocks.len() - i,
     {
         let mut block = &mut p.blocks[i];
+        let ghost old_block= *block;
         prop_block(&mut block);
+        proof { lemma_block_equiv_targets(*block, old_block) }
         i += 1;
     }
+    assume(false);
 
 }
 }
