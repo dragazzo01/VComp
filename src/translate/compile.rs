@@ -28,9 +28,6 @@ pub enum CompileErr {
 /// Appends the code for `e` to `out`, using fresh registers from `next` on.
 /// Returns `(dst, next')`: `dst` holds the result.
 ///
-/// wf: `out` is the start of a block whose entry set is `entry`. If every variable's register
-/// is defined so far, the appended code only reads defined registers and defines `dst`.
-///
 /// Semantics: from any registers agreeing with `env`, the appended code leaves `e`'s value in
 /// `dst` and doesn't touch any register below `next` (so every variable keeps its value).
 fn compile_expr(
@@ -38,18 +35,12 @@ fn compile_expr(
     tab: &NameMap<Reg>,
     next: Reg,
     out: &mut Vec<Instr>,
-    Ghost(entry): Ghost<Set<Reg>>,
 ) -> (res: Result<(Reg, Reg), CompileErr>)
     requires
         e.wf(tab@.dom()),
-        wf_instrs(old(out)@, entry),
-        regs_defined(tab@, defined(old(out)@, entry)),
         tab_ok(tab@, next),
     ensures
         res matches Ok((reg, new_next)) ==> {
-            &&& wf_instrs(final(out)@, entry)
-            &&& defined(final(out)@, entry).contains(reg)
-            &&& defined(old(out)@, entry).subset_of(defined(final(out)@, entry))
             &&& next <= new_next && reg < new_next
             &&& old(out)@.is_prefix_of(final(out)@)
             &&& expr_sim(final(out)@.skip(old(out)@.len() as int), *e, tab@, reg, next)
@@ -62,9 +53,6 @@ fn compile_expr(
                 return Err(CompileErr::TooManyRegs);
             }
             let i = Instr::Move { dst: next, src: Operand::Imm(*n) };
-            proof {
-                lemma_tempasm_push(out@, i, entry, Map::empty());
-            }
             out.push(i);
             proof {
                 let new = out@.skip(old(out)@.len() as int);
@@ -89,10 +77,10 @@ fn compile_expr(
         },
         ast::Expr::Binop(a, op, b) => {
             let ghost o0 = out@;
-            let (da, n1) = compile_expr(a, tab, next, out, Ghost(entry))?;
+            let (da, n1) = compile_expr(a, tab, next, out)?;
             let ghost o1 = out@;
             proof { lemma_tab_ok_mono(tab@, next, n1); }
-            let (db, n2) = compile_expr(b, tab, n1, out, Ghost(entry))?;
+            let (db, n2) = compile_expr(b, tab, n1, out)?;
             let ghost o2 = out@;
             if n2 == Reg::MAX {
                 return Err(CompileErr::TooManyRegs);
@@ -111,9 +99,6 @@ fn compile_expr(
                     rhs: Operand::Temp(db),
                 },
             };
-            proof {
-                lemma_tempasm_push(out@, i, entry, Map::empty());
-            }
             out.push(i);
             proof {
                 let na = o1.skip(o0.len() as int);
@@ -125,8 +110,8 @@ fn compile_expr(
                     &&& r.get(n2).unwrap_or(0) == e.eval(env)
                     &&& frame(regs, r, next)
                 } by {
-                    lemma_tempasm_compose(na + nb, seq![i], Set::empty(), regs);
-                    lemma_tempasm_compose(na, nb, Set::empty(), regs);
+                    lemma_tempasm_compose(na + nb, seq![i], regs);
+                    lemma_tempasm_compose(na, nb, regs);
                     let ra = exec_instrs(na, regs);
                     let rb = exec_instrs(nb, ra);
                     lemma_exec_one(i, rb);
@@ -207,46 +192,10 @@ proof fn lemma_agree_submap(t0: Map<Name, Reg>, t1: Map<Name, Reg>, env: Map<Nam
 }
 
 /*
-wf bookkeeping. A block's entry set (`ins[l]`) is what is defined at the point control first
-reaches it: for the entry block nothing, otherwise what the block jumping to it has defined
-by then. Along any path the defined set only grows, so every jump lands in a block whose
-entry set it covers. Placeholders (empty, `ret $0`) are wf under any entry set, so `code` is
-`wf_with(code, ins)` at every point during compilation, not just at the end.
+wf: every jump and branch targets a block of `code` (`labels_ok`). Labels are only handed
+out by `open_block`, and `code` never shrinks, so this holds at every point during
+compilation. Placeholders (empty, `ret $0`) have no targets.
 */
-
-/// Every variable in scope lives in a register in `regs`.
-spec fn regs_defined(tab: Map<Name, Reg>, regs: Set<Reg>) -> bool {
-    forall|x: Name| #[trigger] tab.contains_key(x) ==> regs.contains(tab[x])
-}
-
-/// The registers defined at the end of the open block `b` so far.
-spec fn open_out(b: OpenBlock, ins: Seq<Set<Reg>>) -> Set<Reg> {
-    defined(b.instrs@, ins[b.label as int])
-}
-
-/// What the wf proof needs about a block still being filled: it has a slot, its instructions
-/// so far are wf under its entry set, and every variable in scope is defined by now.
-spec fn open_wf(b: OpenBlock, ins: Seq<Set<Reg>>, tab: Map<Name, Reg>) -> bool {
-    &&& b.label < ins.len()
-    &&& wf_instrs(b.instrs@, ins[b.label as int])
-    &&& regs_defined(tab, open_out(b, ins))
-}
-
-/// `ins` only grows: the entry sets already chosen never change.
-spec fn extends_ins(a: Seq<Set<Reg>>, b: Seq<Set<Reg>>) -> bool {
-    &&& a.len() <= b.len()
-    &&& forall|l: int| 0 <= l < a.len() ==> #[trigger] b[l] == a[l]
-}
-
-/// Every target of `term` is a block whose entry set `out` covers.
-spec fn edges_ok(term: Terminator, ins: Seq<Set<Reg>>, out: Set<Reg>) -> bool {
-    match term {
-        Terminator::Ret(..) => true,
-        Terminator::Jump(l) => l < ins.len() && ins[l as int].subset_of(out),
-        Terminator::Branch(_, t, e) =>
-            t < ins.len() && ins[t as int].subset_of(out) && e < ins.len() && ins[e as int].subset_of(out),
-    }
-}
 
 /*
 Semantics of statements. `code` has holes while compiling (placeholders that are sealed
@@ -542,57 +491,41 @@ pub struct OpenBlock {
 }
 
 /// Reserves the next label for a block that `seal` fills in later. Labels are indices into
-/// `code`, so a branch can name its targets before their code exists. `ins` gets the new
-/// block's entry set at the same time, so it always has one entry per block.
-fn open_block(
-    code: &mut Vec<BasicBlock>,
-    _ins: &mut Ghost<Seq<Set<Reg>>>,
-    Ghost(entry): Ghost<Set<Reg>>,
-) -> (ob: OpenBlock)
+/// `code`, so a branch can name its targets before their code exists.
+fn open_block(code: &mut Vec<BasicBlock>) -> (ob: OpenBlock)
     requires
-        old(code)@.len() == old(_ins)@.len(),
-        // The first block is the entry, which starts with nothing defined.
-        old(code)@.len() == 0 ==> entry == Set::<Reg>::empty(),
-        old(code)@.len() > 0 ==> wf_with(old(code)@, old(_ins)@),
+        labels_ok(old(code)@),
     ensures ob.label == old(code)@.len(),
             ob.instrs@ == Seq::<Instr>::empty(),
             old(code)@.len() == final(code)@.len() - 1,
             forall|l: int| 0 <= l < old(code)@.len() ==> #[trigger] final(code)@[l] == old(code)@[l],
-            final(_ins)@ == old(_ins)@.push(entry),
-            wf_with(final(code)@, final(_ins)@),
+            labels_ok(final(code)@),
 {
     let label = code.len();
     code.push(BasicBlock { instrs: Vec::new(), term: Terminator::Ret(Operand::Imm(0)) });
     proof {
-        _ins@ = _ins@.push(entry);
-        let (c, i) = (code@, _ins@);
-        // The placeholder is wf under any entry set: no instructions, `ret $0`, no targets.
-        // Old blocks and their edges are unchanged, and old entry sets keep their labels.
-        assert forall|l: int, k: int|
-            0 <= l < c.len() && 0 <= k < c[l].term.targets().len() implies {
-                let s = #[trigger] c[l].term.targets()[k] as int;
-                &&& 0 <= s < c.len()
-                &&& i[s].subset_of(c[l].out(i[l]))
-            } by {}
+        // Old targets are below the old length, so below the new one too.
+        assert forall|l: int| 0 <= l < code@.len() implies #[trigger] code@[l].term.wf(code@.len()) by {
+            if l < old(code)@.len() {
+                assert(old(code)@[l].term.wf(old(code)@.len()));
+            }
+        }
     }
     OpenBlock { label, instrs: Vec::new() }
 }
 
-/// Ends `b` with `term`, filling its reserved slot. The block is wf when its instructions
-/// are, `term` reads only registers they define, and `term`'s targets need no more.
-fn seal(code: &mut Vec<BasicBlock>, Ghost(ins): Ghost<Seq<Set<Reg>>>, b: OpenBlock, term: Terminator) 
+/// Ends `b` with `term`, filling its reserved slot.
+fn seal(code: &mut Vec<BasicBlock>, b: OpenBlock, term: Terminator)
     requires
         b.label < old(code)@.len(),
-        wf_with(old(code)@, ins),
-        wf_instrs(b.instrs@, ins[b.label as int]),
-        term.wf(open_out(b, ins)),
-        edges_ok(term, ins, open_out(b, ins)),
+        labels_ok(old(code)@),
+        term.wf(old(code)@.len()),
     ensures
         final(code)@.len() == old(code)@.len(),
         forall|l: int| 0 <= l < final(code)@.len() && l != b.label ==> #[trigger] final(code)@[l] == old(code)@[l],
         final(code)@[b.label as int].instrs@ == b.instrs@,
         final(code)@[b.label as int].term == term,
-        wf_with(final(code)@, ins),
+        labels_ok(final(code)@),
 {
     code.set(b.label, BasicBlock { instrs: b.instrs, term });
 }
@@ -608,28 +541,26 @@ spec fn scopes_kept(tab0: NameMap<Reg>, tab1: NameMap<Reg>) -> bool {
 /// What `compile_stmt` (and each per-statement helper) requires; see `compile_stmt`.
 spec fn stmt_pre(
     s: ast::Statement, sc: ast::Scope, tab: Map<Name, Reg>, next: Reg,
-    code: Seq<BasicBlock>, ins: Seq<Set<Reg>>, cur: OpenBlock,
+    code: Seq<BasicBlock>, cur: OpenBlock,
 ) -> bool {
-    &&& wf_with(code, ins)
-    &&& open_wf(cur, ins, tab)
+    &&& labels_ok(code)
+    &&& cur.label < code.len()
     &&& s.wf(sc)
     &&& tab.dom() == names(sc)
     &&& tab_ok(tab, next)
 }
 
 /// What `compile_stmt` (and each per-statement helper) ensures, from the state before
-/// (`tab0`, `next0`, `code0`, `ins0`) to the state after (`tab1`, ...); see `compile_stmt`.
+/// (`tab0`, `next0`, `code0`) to the state after (`tab1`, ...); see `compile_stmt`.
 spec fn stmt_post(
     s: ast::Statement, sc: ast::Scope,
     tab0: Map<Name, Reg>, tab1: Map<Name, Reg>, next0: Reg, next1: Reg,
-    code0: Seq<BasicBlock>, code1: Seq<BasicBlock>, ins0: Seq<Set<Reg>>, ins1: Seq<Set<Reg>>,
+    code0: Seq<BasicBlock>, code1: Seq<BasicBlock>,
     cur: OpenBlock, res: Result<Option<OpenBlock>, CompileErr>,
 ) -> bool {
-    &&& res is Ok ==> wf_with(code1, ins1)
-    &&& res is Ok ==> extends_ins(ins0, ins1)
+    &&& res is Ok ==> labels_ok(code1)
     &&& res matches Ok(Some(ob)) ==> {
-        &&& open_wf(ob, ins1, tab1)
-        &&& open_out(cur, ins0).subset_of(open_out(ob, ins1))
+        &&& ob.label < code1.len()
         &&& tab1.dom() == names(s.declare(sc))
         &&& (ob.label == cur.label || code0.len() <= ob.label < code1.len())
     }
@@ -650,8 +581,7 @@ spec fn stmt_post(
 /// afterwards, or `None` if `s` always returns. `tab` is restored at the end of every inner
 /// scope (block, branch, loop body), so it only ever holds the names in scope.
 ///
-/// wf: `code` stays `wf_with` the (growing) `ins`, and the open block control falls through
-/// to has defined at least what `cur` had on entry.
+/// wf: every label in `code` stays in range.
 ///
 /// Semantics: for every program filling the code as the caller will, running from `cur`'s
 /// end simulates `s` (`stmt_sim`). This needs `s.wf(sc)` with `tab` holding exactly the names
@@ -662,25 +592,24 @@ fn compile_stmt(
     tab: &mut NameMap<Reg>,
     next: &mut Reg,
     code: &mut Vec<BasicBlock>,
-    ins: &mut Ghost<Seq<Set<Reg>>>,
     Ghost(sc): Ghost<ast::Scope>,
     cur: OpenBlock,
 ) -> (res: Result<Option<OpenBlock>, CompileErr>)
     requires
-        stmt_pre(*s, sc, old(tab)@, *old(next), old(code)@, old(ins)@, cur),
+        stmt_pre(*s, sc, old(tab)@, *old(next), old(code)@, cur),
         old(tab).depth() > 0,
     ensures
-        stmt_post(*s, sc, old(tab)@, final(tab)@, *old(next), *final(next), old(code)@, final(code)@, old(ins)@, final(ins)@, cur, res),
+        stmt_post(*s, sc, old(tab)@, final(tab)@, *old(next), *final(next), old(code)@, final(code)@, cur, res),
         res is Ok ==> scopes_kept(*old(tab), *final(tab)),
     decreases s, 1nat,
 {
     match s {
-        ast::Statement::Decl(decl) => compile_decl(Ghost(*s), decl, tab, next, Ghost(code@), Ghost(ins@), Ghost(sc), cur),
-        ast::Statement::Assign(x, e) => compile_assign(Ghost(*s), x, e, tab, next, Ghost(code@), Ghost(ins@), Ghost(sc), cur),
-        ast::Statement::Return(e) => compile_return(Ghost(*s), e, tab, next, code, Ghost(ins@), Ghost(sc), cur),
-        ast::Statement::Block(body) => compile_block(Ghost(*s), body, tab, next, code, ins, Ghost(sc), cur),
-        ast::Statement::If(cond, then, els) => compile_if(Ghost(*s), cond, then, els, tab, next, code, ins, Ghost(sc), cur),
-        ast::Statement::While(cond, body) => compile_while(Ghost(*s), cond, body, tab, next, code, ins, Ghost(sc), cur),
+        ast::Statement::Decl(decl) => compile_decl(Ghost(*s), decl, tab, next, Ghost(code@), Ghost(sc), cur),
+        ast::Statement::Assign(x, e) => compile_assign(Ghost(*s), x, e, tab, next, Ghost(code@), Ghost(sc), cur),
+        ast::Statement::Return(e) => compile_return(Ghost(*s), e, tab, next, code, Ghost(sc), cur),
+        ast::Statement::Block(body) => compile_block(Ghost(*s), body, tab, next, code, Ghost(sc), cur),
+        ast::Statement::If(cond, then, els) => compile_if(Ghost(*s), cond, then, els, tab, next, code, Ghost(sc), cur),
+        ast::Statement::While(cond, body) => compile_while(Ghost(*s), cond, body, tab, next, code, Ghost(sc), cur),
     }
 }
 
@@ -691,16 +620,15 @@ fn compile_decl(
     tab: &mut NameMap<Reg>,
     next: &mut Reg,
     Ghost(code): Ghost<Seq<BasicBlock>>,
-    Ghost(ins): Ghost<Seq<Set<Reg>>>,
     Ghost(sc): Ghost<ast::Scope>,
     cur: OpenBlock,
 ) -> (res: Result<Option<OpenBlock>, CompileErr>)
     requires
-        stmt_pre(s, sc, old(tab)@, *old(next), code, ins, cur),
+        stmt_pre(s, sc, old(tab)@, *old(next), code, cur),
         s == ast::Statement::Decl(*decl),
         old(tab).depth() > 0,
     ensures
-        stmt_post(s, sc, old(tab)@, final(tab)@, *old(next), *final(next), code, code, ins, ins, cur, res),
+        stmt_post(s, sc, old(tab)@, final(tab)@, *old(next), *final(next), code, code, cur, res),
         res is Ok ==> scopes_kept(*old(tab), *final(tab)),
 {
     let ghost code0 = code;
@@ -709,7 +637,7 @@ fn compile_decl(
     let ghost l = cur.label;
     let ghost k0 = cur.instrs@.len() as int;
     let mut cur = cur;
-    let (d, n) = compile_expr(&decl.rhs, tab, *next, &mut cur.instrs, Ghost(ins[cur.label as int]))?;
+    let (d, n) = compile_expr(&decl.rhs, tab, *next, &mut cur.instrs)?;
     let ghost i1 = cur.instrs@;
     // If the rhs is a variable, `d` is that variable's register: copy it into a
     // fresh one so the new name doesn't alias it (assignment would clobber both).
@@ -718,9 +646,6 @@ fn compile_decl(
             return Err(CompileErr::TooManyRegs);
         }
         let i = Instr::Move { dst: n, src: Operand::Temp(d) };
-        proof {
-            lemma_tempasm_push(cur.instrs@, i, ins[cur.label as int], Map::empty());
-        }
         cur.instrs.push(i);
         (n, n + 1)
     } else {
@@ -747,7 +672,7 @@ fn compile_decl(
                     if d < next0 {
                         let mv = Instr::Move { dst: r, src: Operand::Temp(d) };
                         assert(new =~= i1.skip(k0) + seq![mv]);
-                        lemma_tempasm_compose(i1.skip(k0), seq![mv], Set::empty(), regs);
+                        lemma_tempasm_compose(i1.skip(k0), seq![mv], regs);
                         lemma_exec_one(mv, re);
                     }
                     let env1 = env.insert(decl.name, decl.rhs.eval(env));
@@ -770,16 +695,15 @@ fn compile_assign(
     tab: &mut NameMap<Reg>,
     next: &mut Reg,
     Ghost(code): Ghost<Seq<BasicBlock>>,
-    Ghost(ins): Ghost<Seq<Set<Reg>>>,
     Ghost(sc): Ghost<ast::Scope>,
     cur: OpenBlock,
 ) -> (res: Result<Option<OpenBlock>, CompileErr>)
     requires
-        stmt_pre(s, sc, old(tab)@, *old(next), code, ins, cur),
+        stmt_pre(s, sc, old(tab)@, *old(next), code, cur),
         s == ast::Statement::Assign(*x, *e),
         old(tab).depth() > 0,
     ensures
-        stmt_post(s, sc, old(tab)@, final(tab)@, *old(next), *final(next), code, code, ins, ins, cur, res),
+        stmt_post(s, sc, old(tab)@, final(tab)@, *old(next), *final(next), code, code, cur, res),
         res is Ok ==> scopes_kept(*old(tab), *final(tab)),
 {
     let ghost code0 = code;
@@ -787,7 +711,7 @@ fn compile_assign(
     let ghost l = cur.label;
     let ghost k0 = cur.instrs@.len() as int;
     let mut cur = cur;
-    let (d, n) = compile_expr(e, tab, *next, &mut cur.instrs, Ghost(ins[cur.label as int]))?;
+    let (d, n) = compile_expr(e, tab, *next, &mut cur.instrs)?;
     let ghost i1 = cur.instrs@;
     // `s.wf` makes `x` a `mut` variable in scope, so it is in `tab`.
     let dst = match tab.get(x) {
@@ -795,9 +719,6 @@ fn compile_assign(
         None => unreached(),
     };
     let i = Instr::Move { dst, src: Operand::Temp(d) };
-    proof {
-        lemma_tempasm_push(cur.instrs@, i, ins[cur.label as int], Map::empty());
-    }
     cur.instrs.push(i);
     *next = n;
     proof {
@@ -815,7 +736,7 @@ fn compile_assign(
                 if f > 0 {
                     let re = exec_instrs(i1.skip(k0), regs);
                     lemma_reach_instrs(p, l, k0, k2, regs);
-                    lemma_tempasm_compose(i1.skip(k0), seq![i], Set::empty(), regs);
+                    lemma_tempasm_compose(i1.skip(k0), seq![i], regs);
                     lemma_exec_one(i, re);
                     let r2 = exec_instrs(new, regs);
                     let env1 = env.insert(*x, e.eval(env));
@@ -839,16 +760,15 @@ fn compile_return(
     tab: &mut NameMap<Reg>,
     next: &mut Reg,
     code: &mut Vec<BasicBlock>,
-    Ghost(ins): Ghost<Seq<Set<Reg>>>,
     Ghost(sc): Ghost<ast::Scope>,
     cur: OpenBlock,
 ) -> (res: Result<Option<OpenBlock>, CompileErr>)
     requires
-        stmt_pre(s, sc, old(tab)@, *old(next), old(code)@, ins, cur),
+        stmt_pre(s, sc, old(tab)@, *old(next), old(code)@, cur),
         s == ast::Statement::Return(*e),
         old(tab).depth() > 0,
     ensures
-        stmt_post(s, sc, old(tab)@, final(tab)@, *old(next), *final(next), old(code)@, final(code)@, ins, ins, cur, res),
+        stmt_post(s, sc, old(tab)@, final(tab)@, *old(next), *final(next), old(code)@, final(code)@, cur, res),
         res is Ok ==> scopes_kept(*old(tab), *final(tab)),
 {
     let ghost code0 = code@;
@@ -856,10 +776,10 @@ fn compile_return(
     let ghost l = cur.label;
     let ghost k0 = cur.instrs@.len() as int;
     let mut cur = cur;
-    let (d, n) = compile_expr(e, tab, *next, &mut cur.instrs, Ghost(ins[cur.label as int]))?;
+    let (d, n) = compile_expr(e, tab, *next, &mut cur.instrs)?;
     *next = n;
     let ghost i1 = cur.instrs@;
-    seal(code, Ghost(ins), cur, Terminator::Ret(Operand::Temp(d)));
+    seal(code, cur, Terminator::Ret(Operand::Temp(d)));
     proof {
         let k1 = i1.len() as int;
         assert forall|p: Program| #[trigger] fills(p, code@, code0.len() as int, l, None) implies
@@ -887,16 +807,15 @@ fn compile_block(
     tab: &mut NameMap<Reg>,
     next: &mut Reg,
     code: &mut Vec<BasicBlock>,
-    ins: &mut Ghost<Seq<Set<Reg>>>,
     Ghost(sc): Ghost<ast::Scope>,
     cur: OpenBlock,
 ) -> (res: Result<Option<OpenBlock>, CompileErr>)
     requires
-        stmt_pre(s, sc, old(tab)@, *old(next), old(code)@, old(ins)@, cur),
+        stmt_pre(s, sc, old(tab)@, *old(next), old(code)@, cur),
         s == ast::Statement::Block(*body),
         old(tab).depth() > 0,
     ensures
-        stmt_post(s, sc, old(tab)@, final(tab)@, *old(next), *final(next), old(code)@, final(code)@, old(ins)@, final(ins)@, cur, res),
+        stmt_post(s, sc, old(tab)@, final(tab)@, *old(next), *final(next), old(code)@, final(code)@, cur, res),
         res is Ok ==> scopes_kept(*old(tab), *final(tab)),
     decreases s, 0nat,
 {
@@ -907,7 +826,7 @@ fn compile_block(
     // The body's names go in a scope of their own, which closes after it.
     let ghost t0 = *tab;
     tab.create_scope();
-    let r1 = compile_stmts(body, tab, next, code, ins, Ghost(sc), cur)?;
+    let r1 = compile_stmts(body, tab, next, code, Ghost(sc), cur)?;
     let ghost inner = tab@;
     tab.drop_scope();
     proof {
@@ -943,23 +862,21 @@ fn compile_block(
     // then: ...; jump join
     // else: ...; jump join
     // join: (the open block after the `if`; omitted when both arms return)
-    // Each arm and the join start with what `cur` defines after the condition.
 fn compile_if(
     Ghost(s): Ghost<ast::Statement>,
     cond: &ast::Expr, then: &Box<ast::Statement>, els: &Option<Box<ast::Statement>>,
     tab: &mut NameMap<Reg>,
     next: &mut Reg,
     code: &mut Vec<BasicBlock>,
-    ins: &mut Ghost<Seq<Set<Reg>>>,
     Ghost(sc): Ghost<ast::Scope>,
     cur: OpenBlock,
 ) -> (res: Result<Option<OpenBlock>, CompileErr>)
     requires
-        stmt_pre(s, sc, old(tab)@, *old(next), old(code)@, old(ins)@, cur),
+        stmt_pre(s, sc, old(tab)@, *old(next), old(code)@, cur),
         s == ast::Statement::If(*cond, *then, *els),
         old(tab).depth() > 0,
     ensures
-        stmt_post(s, sc, old(tab)@, final(tab)@, *old(next), *final(next), old(code)@, final(code)@, old(ins)@, final(ins)@, cur, res),
+        stmt_post(s, sc, old(tab)@, final(tab)@, *old(next), *final(next), old(code)@, final(code)@, cur, res),
         res is Ok ==> scopes_kept(*old(tab), *final(tab)),
     decreases s, 0nat,
 {
@@ -969,15 +886,14 @@ fn compile_if(
     let ghost l = cur.label;
     let ghost k0 = cur.instrs@.len() as int;
     let mut cur = cur;
-    let (c, n) = compile_expr(cond, tab, *next, &mut cur.instrs, Ghost(ins@[cur.label as int]))?;
+    let (c, n) = compile_expr(cond, tab, *next, &mut cur.instrs)?;
     *next = n;
-    let ghost d_c = open_out(cur, ins@);
-    let then_b = open_block(code, ins, Ghost(d_c));
+    let then_b = open_block(code);
     let then_l = then_b.label;
     let ghost code_t0 = code@;
     let ghost t0 = *tab;
     tab.create_scope();
-    let then_end = compile_stmt(then, tab, next, code, ins, Ghost(sc), then_b)?;
+    let then_end = compile_stmt(then, tab, next, code, Ghost(sc), then_b)?;
     let ghost then_tab = tab@;
     tab.drop_scope();
     proof { t0.lemma_view(); }
@@ -985,11 +901,11 @@ fn compile_if(
     let ghost then_pos = pos(then_end);
     match els {
         None => {
-            let join = open_block(code, ins, Ghost(d_c));
+            let join = open_block(code);
             let ghost join_l = join.label;
-            seal(code, Ghost(ins@), cur, Terminator::Branch(Operand::Temp(c), then_l, join.label));
+            seal(code, cur, Terminator::Branch(Operand::Temp(c), then_l, join.label));
             match then_end {
-                Some(t) => seal(code, Ghost(ins@), t, Terminator::Jump(join.label)),
+                Some(t) => seal(code, t, Terminator::Jump(join.label)),
                 None => {},
             }
             proof {
@@ -1017,18 +933,18 @@ fn compile_if(
             Ok(Some(join))
         },
         Some(els_s) => {
-            let else_b = open_block(code, ins, Ghost(d_c));
+            let else_b = open_block(code);
             let else_l = else_b.label;
             let ghost code_e0 = code@;
             let ghost t1 = *tab;
             tab.create_scope();
-            let else_end = compile_stmt(els_s, tab, next, code, ins, Ghost(sc), else_b)?;
+            let else_end = compile_stmt(els_s, tab, next, code, Ghost(sc), else_b)?;
             let ghost else_tab = tab@;
             tab.drop_scope();
             proof { t1.lemma_view(); }
             let ghost code_e1 = code@;
             let ghost else_pos = pos(else_end);
-            seal(code, Ghost(ins@), cur, Terminator::Branch(Operand::Temp(c), then_l, else_l));
+            seal(code, cur, Terminator::Branch(Operand::Temp(c), then_l, else_l));
             if then_end.is_none() && else_end.is_none() {
                 proof {
                     assert forall|p: Program| #[trigger] fills(p, code@, code0.len() as int, l, None) implies
@@ -1053,14 +969,14 @@ fn compile_if(
                 }
                 return Ok(None);
             }
-            let join = open_block(code, ins, Ghost(d_c));
+            let join = open_block(code);
             let ghost join_l = join.label;
             match then_end {
-                Some(t) => seal(code, Ghost(ins@), t, Terminator::Jump(join.label)),
+                Some(t) => seal(code, t, Terminator::Jump(join.label)),
                 None => {},
             }
             match else_end {
-                Some(e) => seal(code, Ghost(ins@), e, Terminator::Jump(join.label)),
+                Some(e) => seal(code, e, Terminator::Jump(join.label)),
                 None => {},
             }
             proof {
@@ -1102,23 +1018,21 @@ fn compile_if(
     // header: cond; branch c, body, exit   (its own block: it reruns every iteration)
     // body:   ...; jump header
     // exit:   (the open block after the loop; a loop never counts as returning)
-    // The header starts with what `cur` defines; body and exit with what the header does.
 fn compile_while(
     Ghost(s): Ghost<ast::Statement>,
     cond: &ast::Expr, body: &Box<ast::Statement>,
     tab: &mut NameMap<Reg>,
     next: &mut Reg,
     code: &mut Vec<BasicBlock>,
-    ins: &mut Ghost<Seq<Set<Reg>>>,
     Ghost(sc): Ghost<ast::Scope>,
     cur: OpenBlock,
 ) -> (res: Result<Option<OpenBlock>, CompileErr>)
     requires
-        stmt_pre(s, sc, old(tab)@, *old(next), old(code)@, old(ins)@, cur),
+        stmt_pre(s, sc, old(tab)@, *old(next), old(code)@, cur),
         s == ast::Statement::While(*cond, *body),
         old(tab).depth() > 0,
     ensures
-        stmt_post(s, sc, old(tab)@, final(tab)@, *old(next), *final(next), old(code)@, final(code)@, old(ins)@, final(ins)@, cur, res),
+        stmt_post(s, sc, old(tab)@, final(tab)@, *old(next), *final(next), old(code)@, final(code)@, cur, res),
         res is Ok ==> scopes_kept(*old(tab), *final(tab)),
     decreases s, 0nat,
 {
@@ -1127,32 +1041,30 @@ fn compile_while(
     let ghost next0 = *next;
     let ghost l = cur.label;
     let ghost k0 = cur.instrs@.len() as int;
-    let ghost d_in = open_out(cur, ins@);
-    let mut header = open_block(code, ins, Ghost(d_in));
+    let mut header = open_block(code);
     let header_l = header.label;
-    seal(code, Ghost(ins@), cur, Terminator::Jump(header_l));
-    let (c, n) = compile_expr(cond, tab, *next, &mut header.instrs, Ghost(ins@[header_l as int]))?;
+    seal(code, cur, Terminator::Jump(header_l));
+    let (c, n) = compile_expr(cond, tab, *next, &mut header.instrs)?;
     *next = n;
     let ghost hi = header.instrs@;
-    let ghost d_h = open_out(header, ins@);
-    let body_b = open_block(code, ins, Ghost(d_h));
+    let body_b = open_block(code);
     let body_l = body_b.label;
     let ghost code_b0 = code@;
     let ghost t0 = *tab;
     tab.create_scope();
-    let body_end = compile_stmt(body, tab, next, code, ins, Ghost(sc), body_b)?;
+    let body_end = compile_stmt(body, tab, next, code, Ghost(sc), body_b)?;
     let ghost body_tab = tab@;
     tab.drop_scope();
     proof { t0.lemma_view(); }
     let ghost code_b1 = code@;
     let ghost body_pos = pos(body_end);
     match body_end {
-        Some(end) => seal(code, Ghost(ins@), end, Terminator::Jump(header_l)),
+        Some(end) => seal(code, end, Terminator::Jump(header_l)),
         None => {},
     }
-    let exit = open_block(code, ins, Ghost(d_h));
+    let exit = open_block(code);
     let ghost exit_l = exit.label;
-    seal(code, Ghost(ins@), header, Terminator::Branch(Operand::Temp(c), body_l, exit.label));
+    seal(code, header, Terminator::Branch(Operand::Temp(c), body_l, exit.label));
     proof {
         let out = pos(Some(exit));
         assert(hi.skip(0) =~= hi);
@@ -1202,24 +1114,21 @@ fn compile_stmts(
     tab: &mut NameMap<Reg>,
     next: &mut Reg,
     code: &mut Vec<BasicBlock>,
-    ins: &mut Ghost<Seq<Set<Reg>>>,
     Ghost(sc): Ghost<ast::Scope>,
     cur: OpenBlock,
 ) -> (res: Result<Option<OpenBlock>, CompileErr>)
     requires
-        wf_with(old(code)@, old(ins)@),
-        open_wf(cur, old(ins)@, old(tab)@),
+        labels_ok(old(code)@),
+        cur.label < old(code)@.len(),
         ast::wf_stms(stmts@, sc),
         old(tab)@.dom() == names(sc),
         tab_ok(old(tab)@, *old(next)),
         old(tab).depth() > 0,
     ensures
         res is Ok ==> scopes_kept(*old(tab), *final(tab)),
-        res is Ok ==> wf_with(final(code)@, final(ins)@),
-        res is Ok ==> extends_ins(old(ins)@, final(ins)@),
+        res is Ok ==> labels_ok(final(code)@),
         res matches Ok(Some(ob)) ==> {
-            &&& open_wf(ob, final(ins)@, final(tab)@)
-            &&& open_out(cur, old(ins)@).subset_of(open_out(ob, final(ins)@))
+            &&& ob.label < final(code)@.len()
             &&& final(tab)@.dom() == names(ast::declared(stmts@, sc))
             &&& (ob.label == cur.label || old(code)@.len() <= ob.label < final(code)@.len())
         },
@@ -1255,7 +1164,7 @@ fn compile_stmts(
     }
     let ghost s0 = stmts@[0];
     let rest = &stmts[1..stmts.len()];
-    let r1 = compile_stmt(&stmts[0], tab, next, code, ins, Ghost(sc), cur)?;
+    let r1 = compile_stmt(&stmts[0], tab, next, code, Ghost(sc), cur)?;
     let ghost code1 = code@;
     let ghost tab1 = tab@;
     match r1 {
@@ -1276,7 +1185,7 @@ fn compile_stmts(
         Some(b) => {
             let ghost bl = b.label;
             let ghost bk = b.instrs@.len() as int;
-            let r2 = compile_stmts(rest, tab, next, code, ins, Ghost(s0.declare(sc)), b);
+            let r2 = compile_stmts(rest, tab, next, code, Ghost(s0.declare(sc)), b);
             proof {
                 if r2 is Ok {
                     let r2v = r2->Ok_0;
@@ -1343,16 +1252,14 @@ pub fn compile(p: &ast::Program) -> (res: Result<Program, CompileErr> )
     } 
 {
     let mut code = Vec::new();
-    // The certificate for `program.wf()`: `ins@[l]` is block `l`'s entry set.
-    let mut ins: Ghost<Seq<Set<Reg>>> = Ghost(Seq::empty());
-    let entry = open_block(&mut code, &mut ins, Ghost(Set::empty()));  // label 0
+    let entry = open_block(&mut code);  // label 0
     let mut next: Reg = 0;
     let mut tab = NameMap::new();
     let ghost sc: ast::Scope = (Set::empty(), Set::empty());
     proof {
         assert(tab@.dom() =~= names(sc));
     }
-    match compile_stmts(&p.stmts, &mut tab, &mut next, &mut code, &mut ins, Ghost(sc), entry)? {
+    match compile_stmts(&p.stmts, &mut tab, &mut next, &mut code, Ghost(sc), entry)? {
         None => {
             let program = Program { blocks: code };
             proof {

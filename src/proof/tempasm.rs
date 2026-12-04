@@ -5,46 +5,28 @@ use crate::ir::tempasm::*;
 use vstd::prelude::*;
 
 verus! {
-/// Running, defining, and checking `a + b` is doing `a`, then `b` from where `a` left off.
-pub proof fn lemma_tempasm_compose(a: Seq<Instr>, b: Seq<Instr>, env: Set<Reg>, regs: Map<Reg, i64>)
+/// Running `a + b` is running `a`, then `b` from where `a` left off.
+pub proof fn lemma_tempasm_compose(a: Seq<Instr>, b: Seq<Instr>, regs: Map<Reg, i64>)
     ensures
         exec_instrs(a + b, regs) == exec_instrs(b, exec_instrs(a, regs)),
-        defined(a + b, env) == defined(b, defined(a, env)),
-        wf_instrs(a + b, env) == (wf_instrs(a, env) && wf_instrs(b, defined(a, env))),
     decreases a.len(),
 {
     if a.len() == 0 {
     } else {
         assert((a + b).drop_first() =~= a.drop_first() + b);
-        lemma_tempasm_compose(a.drop_first(), b, env.insert(a[0].dst()), a[0].step(regs));
+        lemma_tempasm_compose(a.drop_first(), b, a[0].step(regs));
     }
 }
 
-/// Appending an instruction: the registers and the defined set each take one more step,
-/// and the result is well-formed when the new instruction is, against what's defined so far.
-pub proof fn lemma_tempasm_push(p: Seq<Instr>, i: Instr, env: Set<Reg>, regs: Map<Reg, i64>)
+/// Appending an instruction: the registers take one more step.
+pub proof fn lemma_tempasm_push(p: Seq<Instr>, i: Instr, regs: Map<Reg, i64>)
     ensures
-        defined(p.push(i), env) == defined(p, env).insert(i.dst()),
         exec_instrs(p.push(i), regs) == i.step(exec_instrs(p, regs)),
-        wf_instrs(p.push(i), env) == (wf_instrs(p, env) && i.wf(defined(p, env))),
 {
     assert(p.push(i) =~= p + seq![i]);
     // Unfolding a one-instruction sequence takes two steps: the instruction, then the empty rest.
-    reveal_with_fuel(defined, 2);
     reveal_with_fuel(exec_instrs, 2);
-    reveal_with_fuel(wf_instrs, 2);
-    lemma_tempasm_compose(p, seq![i], env, regs);
-}
-
-/// Typechecking tracks execution: the registers `defined` after `p` are the ones it writes.
-pub proof fn lemma_tempasm_defined_dom(p: Seq<Instr>, regs: Map<Reg, i64>)
-    ensures
-        defined(p, regs.dom()) == exec_instrs(p, regs).dom(),
-    decreases p.len(),
-{
-    if p.len() > 0 {
-        lemma_tempasm_defined_dom(p.drop_first(), p[0].step(regs));
-    }
+    lemma_tempasm_compose(p, seq![i], regs);
 }
 
 pub proof fn lemma_fuel_monotanicity(p: Program, l: Label, regs: Map<Reg, i64>, fuel: nat, fuel2: nat) 
@@ -144,7 +126,7 @@ pub proof fn lemma_reach_instrs(p: Program, l: Label, k0: int, k1: int, regs: Ma
     let is = p.blocks[l as int].instrs@;
     let mid = is.subrange(k0, k1);
     assert(is.skip(k0) =~= mid + is.skip(k1));
-    lemma_tempasm_compose(mid, is.skip(k1), Set::empty(), regs);
+    lemma_tempasm_compose(mid, is.skip(k1), regs);
     assert forall|fuel: nat| #[trigger] run_at(p, l, k1, exec_instrs(mid, regs), fuel) == run_at(p, l, k0, regs, fuel + 0) by {}
 }
 
@@ -183,5 +165,38 @@ pub proof fn lemma_run_at_ret(p: Program, l: Label, regs: Map<Reg, i64>, o: Oper
 {
     let n = p.blocks[l as int].instrs@.len() as int;
 }
+
+
+
+pub open spec fn term_equiv(n: Terminator, o: Terminator, r: Map<Reg, i64>) -> bool {
+    match (n, o) {
+        (Terminator::Ret(a), Terminator::Ret(b)) => a.eval(r) == b.eval(r),
+        (Terminator::Jump(a), Terminator::Jump(b)) => a == b,
+        (Terminator::Branch(c1, t1, e1), Terminator::Branch(c2, t2, e2)) =>
+            t1 == t2 && e1 == e2 && c1.eval(r) == c2.eval(r),
+        _ => false,
+    }
+}
+
+pub open spec fn block_equiv(n: BasicBlock, o: BasicBlock) -> bool {
+    forall|regs: Map<Reg, i64>| {
+        let r = #[trigger] exec_instrs(o.instrs@, regs);
+        exec_instrs(n.instrs@, regs) == r && term_equiv(n.term, o.term, r)
+    }
+}
+
+// I this is not typechecking but basically what I want to say
+// pub open spec fn prog_equiv(n: Seq<BasicBlock>, o: Seq<BasicBlock>) -> bool {
+//     &&& Progam{n}.wf() <==> Progam{o}.wf()
+//     &&& forall|v: i64| (Program{n}.returns(v) <==> Program{o}.returns(v))
+// }
+
+// pub proof fn lemma_equiv_preservation(p: Program, b: BasicBlock, i: int)
+//     requires block_equiv(p.blocks[i], b)
+//     ensures prog_equiv(p@.set(i, b), p@)
+// {
+
+// }
+
 
 } // verus!

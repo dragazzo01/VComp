@@ -2,26 +2,51 @@
 use std::fmt::{Display, Formatter, Result};
 use vstd::prelude::*;
 
+use crate::utils::scope_set::{Key, ScopeSet};
+use crate::utils::scope_map::ScopeMap;
+
 verus! {
 
 /// Virtual register name.
 pub type Reg = u64;
-pub type Label = usize;
+impl Key for Reg {
+    /// Equality with a spec. Use this instead of `==` in verified code: Verus doesn't know
+    /// the derived `PartialEq` means mathematical equality.
+    fn same(&self, other: &Self) -> (b: bool)
+        ensures
+            b == (self == other),
+    {
+        self == other
+    }
+}
+pub type RegSet = ScopeSet<Reg>;
+pub type RegMap<T> = ScopeMap<Reg, T>;
 
-#[derive(Debug, PartialEq, Eq)]
+pub type Label = usize;
+impl Key for Label {
+    /// Equality with a spec. Use this instead of `==` in verified code: Verus doesn't know
+    /// the derived `PartialEq` means mathematical equality.
+    fn same(&self, other: &Self) -> (b: bool)
+        ensures
+            b == (self == other),
+    {
+        self == other
+    }
+}
+pub type LabelSet = ScopeSet<Label>;
+pub type LabelMap<T> = ScopeMap<Label, T>;
+
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Operand {
     Imm(i64),
     Temp(Reg),
 }
 
 impl Operand {
-    pub open spec fn wf(&self, env: Set<Reg>) -> bool {
-        match self {
-            Self::Imm(..) => true,
-            Self::Temp(t) => env.contains(*t),
-        }
-    }
-
+    /// A register that was never written reads as 0, so there is no def-before-use
+    /// requirement: any operand is wf. (Lowering to real registers must zero-initialize
+    /// any temp that is live on entry.)
     pub open spec fn eval(&self, env: Map<Reg, i64>) -> i64 {
         match self {
             Self::Imm(i) => *i,
@@ -30,7 +55,7 @@ impl Operand {
     }
 }
 
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Binop {
     Add,
     Mul,
@@ -60,14 +85,6 @@ impl Instr {
         }
     }
 
-    /// Every operand reads a register in `env`.
-    pub open spec fn wf(self, env: Set<Reg>) -> bool {
-        match self {
-            Instr::Move { src, .. } => src.wf(env),
-            Instr::Binop { lhs, rhs, .. } => lhs.wf(env) && rhs.wf(env),
-        }
-    }
-
     pub open spec fn step(self, regs: Map<Reg, i64>) -> Map<Reg, i64> {
         match self {
             Instr::Move { dst, src } => regs.insert(dst, src.eval(regs)),
@@ -87,24 +104,6 @@ pub open spec fn exec_instrs(p: Seq<Instr>, regs: Map<Reg, i64>) -> Map<Reg, i64
     }
 }
 
-/// The registers defined after `p`, starting from `env`: the typechecking analogue of `exec_instrs`.
-pub open spec fn defined(p: Seq<Instr>, env: Set<Reg>) -> Set<Reg>
-    decreases p.len(),
-{
-    if p.len() == 0 {
-        env
-    } else {
-        defined(p.drop_first(), env.insert(p[0].dst()))
-    }
-}
-
-/// Every operand in `p` reads a register defined before it, starting from `env`.
-pub open spec fn wf_instrs(p: Seq<Instr>, env: Set<Reg>) -> bool
-    decreases p.len(),
-{
-    p.len() == 0 || (p[0].wf(env) && wf_instrs(p.drop_first(), env.insert(p[0].dst())))
-}
-
 #[derive(Debug, PartialEq, Eq)]
 pub enum Terminator {
     Ret(Operand),
@@ -113,20 +112,12 @@ pub enum Terminator {
 }
 
 impl Terminator {
-    /// The labels control may transfer to.
-    pub open spec fn targets(&self) -> Seq<Label> {
+    /// Every label it may transfer to is one of the `n` blocks.
+    pub open spec fn wf(&self, n: nat) -> bool {
         match self {
-            Self::Ret(..) => seq![],
-            Self::Jump(l) => seq![*l],
-            Self::Branch(_, t, e) => seq![*t, *e],
-        }
-    }
-
-    /// Every operand reads a register in `env`. Label validity is checked by `Program::wf_with`.
-    pub open spec fn wf(&self, env: Set<Reg>) -> bool {
-        match self {
-            Self::Ret(o) | Self::Branch(o, ..) => o.wf(env),
-            Self::Jump(..) => true,
+            Self::Ret(..) => true,
+            Self::Jump(l) => *l < n,
+            Self::Branch(_, t, e) => *t < n && *e < n,
         }
     }
 }
@@ -137,42 +128,21 @@ pub struct BasicBlock {
     pub term: Terminator
 }
 
-impl BasicBlock {
-    /// The registers defined on leaving the block, given `env` on entry.
-    pub open spec fn out(&self, env: Set<Reg>) -> Set<Reg> {
-        defined(self.instrs@, env)
-    }
-
-    pub open spec fn wf(&self, env: Set<Reg>) -> bool {
-        wf_instrs(self.instrs@, env) && self.term.wf(self.out(env))
-    }
-}
-
 /// A compiled program: a control-flow graph whose entry is block 0.
 #[derive(Debug, PartialEq, Eq)]
 pub struct Program {
     pub blocks: Vec<BasicBlock>
 }
 
-/// `ins[l]` is the set of registers guaranteed defined on entry to block `l`.
-/// Each block is wf under its entry set, and every edge `l -> s` targets a block
-/// whose entry set is covered by what `l` defines.
-pub open spec fn wf_with(blocks: Seq<BasicBlock>, ins: Seq<Set<Reg>>) -> bool {
-    &&& blocks.len() > 0
-    &&& ins.len() == blocks.len()
-    &&& ins[0] == Set::<Reg>::empty()
-    &&& forall|l: int| 0 <= l < blocks.len() ==> #[trigger] blocks[l].wf(ins[l])
-    &&& forall|l: int, k: int|
-        0 <= l < blocks.len() && 0 <= k < blocks[l].term.targets().len() ==> {
-            let s = #[trigger] blocks[l].term.targets()[k] as int;
-            &&& 0 <= s < blocks.len()
-            &&& ins[s].subset_of(blocks[l].out(ins[l]))
-        }
+/// Every jump and branch in `blocks` targets one of them.
+pub open spec fn labels_ok(blocks: Seq<BasicBlock>) -> bool {
+    forall|l: int| 0 <= l < blocks.len() ==> #[trigger] blocks[l].term.wf(blocks.len())
 }
 
 impl Program {
+    /// There is an entry block, and control never leaves the CFG.
     pub open spec fn wf(&self) -> bool {
-        exists|ins: Seq<Set<Reg>>| wf_with(self.blocks@, ins)
+        self.blocks.len() > 0 && labels_ok(self.blocks@)
     }
 
     /// Run from block `l`; each block transfer costs one unit of fuel.
