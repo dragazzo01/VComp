@@ -71,7 +71,7 @@ impl Binop {
     }
 }
 
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Instr {
     Move { dst: Reg, src: Operand },
     Binop { dst: Reg, op: Binop, lhs: Operand, rhs: Operand },

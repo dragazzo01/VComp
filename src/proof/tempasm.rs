@@ -1,5 +1,4 @@
 //! Facts about three-address code semantics, independent of any particular pass.
-use crate::ir::tempasm::{Terminator, exec_instrs};
 // Everything here is ghost code, so the import only exists under Verus (`cfg(verus_only)`, declared in Cargo.toml).
 #[cfg(verus_only)]
 use crate::ir::tempasm::*;
@@ -20,14 +19,23 @@ pub proof fn lemma_tempasm_compose(a: Seq<Instr>, b: Seq<Instr>, regs: Map<Reg, 
 }
 
 /// Appending an instruction: the registers take one more step.
-pub proof fn lemma_tempasm_push(p: Seq<Instr>, i: Instr, regs: Map<Reg, i64>)
+pub broadcast proof fn lemma_tempasm_push(p: Seq<Instr>, i: Instr, regs: Map<Reg, i64>)
     ensures
-        exec_instrs(p.push(i), regs) == i.step(exec_instrs(p, regs)),
+        #[trigger] exec_instrs(p.push(i), regs) == i.step(exec_instrs(p, regs)),
 {
     assert(p.push(i) =~= p + seq![i]);
     // Unfolding a one-instruction sequence takes two steps: the instruction, then the empty rest.
     reveal_with_fuel(exec_instrs, 2);
     lemma_tempasm_compose(p, seq![i], regs);
+}
+
+/// Running one more instruction of `p`: the registers take one more step.
+pub broadcast proof fn lemma_tempasm_take_step(p: Seq<Instr>, i: int, regs: Map<Reg, i64>)
+    requires 0 <= i < p.len(),
+    ensures #[trigger] exec_instrs(p.take(i + 1), regs) == p[i].step(exec_instrs(p.take(i), regs)),
+{
+    assert(p.take(i + 1) =~= p.take(i).push(p[i]));
+    lemma_tempasm_push(p.take(i), p[i], regs);
 }
 
 pub proof fn lemma_fuel_monotanicity(p: Program, l: Label, regs: Map<Reg, i64>, fuel: nat, fuel2: nat) 
@@ -199,37 +207,79 @@ pub proof fn lemma_block_equiv_targets(n: BasicBlock, o: BasicBlock)
     assert(term_equiv(n.term, o.term, exec_instrs(o.instrs@, Map::empty())));
 }
 
-proof fn lemma_run_equiv(n: Program, o: Program, l: Label, regs: Map<Reg, i64>, fuel: nat)
+/// A block-local rewrite is a simulation that keeps the registers equal.
+pub proof fn lemma_prog_equiv(n: Program, o: Program)
     requires prog_equiv(n, o),
-    ensures  n.run(l, regs, fuel) == o.run(l, regs, fuel),
-    decreases fuel,
+    ensures forall|v: i64| n.returns(v) <==> o.returns(v),
 {
-    if fuel > 0 && l < n.blocks.len() {
-        let nb = n.blocks[l as int];
-        let nr = exec_instrs(nb.instrs@, regs);
-        match nb.term {
-            Terminator::Ret(r) => {},
-            Terminator::Jump(l) => {
-                lemma_run_equiv(n, o, l, nr, (fuel - 1) as nat);
-            },
-            Terminator::Branch(c, t, e) => {
-                let jump = if c.eval(nr) != 0 {t} else {e};
-                lemma_run_equiv(n, o, jump, nr, (fuel - 1) as nat);
+    let eq = |l: Label, a: Map<Reg, i64>, b: Map<Reg, i64>| a == b;
+    assert forall|l: int| 0 <= l < o.blocks.len() implies #[trigger] block_sim(n.blocks[l], o.blocks[l], eq, l as Label) by {
+        assert forall|a: Map<Reg, i64>, b: Map<Reg, i64>| #[trigger] eq(l as Label, a, b) implies
+            exec_instrs(n.blocks[l].instrs@, a) == exec_instrs(o.blocks[l].instrs@, b) by {}
+    }
+    lemma_prog_sim(n, o, eq);
+}
 
-            }
+/// `a` and `b` give every register in `live` the same value.
+pub open spec fn agree(live: Set<Reg>, a: Map<Reg, i64>, b: Map<Reg, i64>) -> bool {
+    forall|r: Reg| #[trigger] live.contains(r) ==> Operand::Temp(r).eval(a) == Operand::Temp(r).eval(b)
+}
+
+/// `o` reads no register outside `live`.
+pub open spec fn reads_in(o: Operand, live: Set<Reg>) -> bool {
+    o matches Operand::Temp(r) ==> live.contains(r)
+}
+
+pub open spec fn term_reads_in(t: Terminator, live: Set<Reg>) -> bool {
+    match t {
+        Terminator::Ret(o) | Terminator::Branch(o, ..) => reads_in(o, live),
+        Terminator::Jump(..) => true,
+    }
+}
+
+/// A relation between the registers of the new and the old program on entry to block `l`.
+#[cfg(verus_only)]
+pub type RegRel = spec_fn(Label, Map<Reg, i64>, Map<Reg, i64>) -> bool;
+
+/// Entering block `l` of both programs with related registers, `n` and `o` both return the
+/// same value, or both transfer to the same block with related registers.
+pub open spec fn block_sim(n: BasicBlock, o: BasicBlock, inv: RegRel, l: Label) -> bool {
+    forall|a: Map<Reg, i64>, b: Map<Reg, i64>| #[trigger] inv(l, a, b) ==> {
+        let (ra, rb) = (exec_instrs(n.instrs@, a), exec_instrs(o.instrs@, b));
+        match (n.term, o.term) {
+            (Terminator::Ret(x), Terminator::Ret(y)) => x.eval(ra) == y.eval(rb),
+            (Terminator::Ret(..), _) | (_, Terminator::Ret(..)) => false,
+            _ => next_label(n.term, ra) == next_label(o.term, rb) && inv(next_label(o.term, rb), ra, rb),
         }
     }
 }
 
-pub proof fn lemma_prog_equiv(n : Program, o: Program)
-    requires prog_equiv(n, o),
-    ensures forall|v: i64| n.returns(v) <==> o.returns(v)
+/// `n` simulates `o` block by block, starting from related (empty) registers.
+pub open spec fn prog_sim(n: Program, o: Program, inv: RegRel) -> bool {
+    &&& n.blocks.len() == o.blocks.len()
+    &&& inv(0, Map::empty(), Map::empty())
+    &&& forall|l: int| 0 <= l < o.blocks.len() ==> block_sim(#[trigger] n.blocks[l], o.blocks[l], inv, l as Label)
+}
+
+proof fn lemma_run_sim(n: Program, o: Program, inv: RegRel, l: Label, a: Map<Reg, i64>, b: Map<Reg, i64>, fuel: nat)
+    requires prog_sim(n, o, inv), inv(l, a, b),
+    ensures n.run(l, a, fuel) == o.run(l, b, fuel),
+    decreases fuel,
 {
-    assert forall|f: nat|  #![trigger n.eval(f)] #![trigger o.eval(f)] n.eval(f) == o.eval(f) by { 
-        lemma_run_equiv(n, o, 0, Map::empty(), f);
+    if fuel > 0 && l < n.blocks.len() && !(o.blocks[l as int].term is Ret) {
+        let rb = exec_instrs(o.blocks[l as int].instrs@, b);
+        lemma_run_sim(n, o, inv, next_label(o.blocks[l as int].term, rb),
+            exec_instrs(n.blocks[l as int].instrs@, a), rb, (fuel - 1) as nat);
     }
 }
 
-
+pub proof fn lemma_prog_sim(n: Program, o: Program, inv: RegRel)
+    requires prog_sim(n, o, inv),
+    ensures forall|v: i64| n.returns(v) <==> o.returns(v),
+{
+    assert forall|f: nat| #![trigger n.eval(f)] #![trigger o.eval(f)] n.eval(f) == o.eval(f) by {
+        lemma_run_sim(n, o, inv, 0, Map::empty(), Map::empty(), f);
+    }
+}
 
 } // verus!

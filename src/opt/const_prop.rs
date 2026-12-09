@@ -1,4 +1,4 @@
-use crate::{ir::tempasm::*, proof::tempasm::{block_equiv, lemma_prog_equiv, prog_equiv, term_equiv}};
+use crate::ir::tempasm::*;
 #[cfg(verus_only)]
 use crate::proof::tempasm::*;
 use vstd::prelude::*;
@@ -45,7 +45,52 @@ fn combine(op: &Binop, lhs: i64, rhs: i64) -> (r: Operand)
     Operand::Imm(new)
 }
 
-//#[verifier::external_body]
+/// Rewrite one instruction under `map`, then record what is known about its `dst`.
+fn prop_instr(instr: &Instr, map: &mut RegMap<Operand>) -> (new: Instr)
+    requires old(map).depth() > 0, stable(old(map)@),
+    ensures
+        final(map).depth() > 0, stable(final(map)@),
+        forall|regs: Map<Reg, i64>| #[trigger] agrees(old(map)@, regs) ==>
+            new.step(regs) == instr.step(regs) && agrees(final(map)@, instr.step(regs)),
+{
+    match instr {
+        Instr::Move { dst, src } => {
+            let new_src = replace_op(src, map);
+            match new_src {
+                Operand::Imm(..) => map.insert(*dst, new_src),
+                Operand::Temp(..) => map.insert(*dst, Operand::Temp(*dst)),
+            }
+            Instr::Move { dst: *dst, src: new_src }
+        }
+        Instr::Binop { dst, op, lhs, rhs } => {
+            let new_lhs = replace_op(lhs, map);
+            let new_rhs = replace_op(rhs, map);
+            match (new_lhs, new_rhs) {
+                (Operand::Imm(lhs), Operand::Imm(rhs)) => {
+                    let combined = combine(op, lhs, rhs);
+                    map.insert(*dst, combined);
+                    Instr::Move { dst: *dst, src: combined }
+                },
+                _ => {
+                    map.insert(*dst, Operand::Temp(*dst));
+                    Instr::Binop { dst: *dst, op: *op, lhs: new_lhs, rhs: new_rhs }
+                }
+            }
+        }
+    }
+}
+
+fn prop_term(t: &Terminator, map: &RegMap<Operand>) -> (new: Terminator)
+    requires stable(map@),
+    ensures forall|regs: Map<Reg, i64>| #[trigger] agrees(map@, regs) ==> term_equiv(new, *t, regs),
+{
+    match t {
+        Terminator::Ret(r) => Terminator::Ret(replace_op(r, map)),
+        Terminator::Branch(c, then, els) => Terminator::Branch(replace_op(c, map), *then, *els),
+        Terminator::Jump(l) => Terminator::Jump(*l),
+    }
+}
+
 fn prop_block(b: &mut BasicBlock)
     ensures block_equiv(*final(b), *old(b)),
 {
@@ -55,48 +100,29 @@ fn prop_block(b: &mut BasicBlock)
     let mut map: RegMap<Operand> = RegMap::new();
     let mut i = 0;
     while i < b.instrs.len()
-        invariant 0 <= i <= b.instrs@.len(), 
-                  map.depth() > 0,
-                  stable(map@),
-                  forall|regs: Map<Reg, i64>| agrees(map@, #[trigger] exec_instrs(b.instrs@.take(i as int), regs)),
-                  block_equiv(*b, *old(b))
+        invariant
+            0 <= i <= b.instrs@.len() == old(b).instrs@.len(),
+            b.term == old(b).term,
+            forall|j: int| i <= j < b.instrs@.len() ==> #[trigger] b.instrs@[j] == old(b).instrs@[j],
+            map.depth() > 0,
+            stable(map@),
+            forall|regs: Map<Reg, i64>| {
+                let r = #[trigger] exec_instrs(old(b).instrs@.take(i as int), regs);
+                exec_instrs(b.instrs@.take(i as int), regs) == r && agrees(map@, r)
+            },
         decreases b.instrs.len() - i,
     {
-        let instr = &mut b.instrs[i];
-        match &*instr {
-            Instr::Move { dst, src } => {
-                let new_src = replace_op(src, &map);
-                match new_src {
-                    Operand::Imm(..) => map.insert(*dst, new_src),
-                    Operand::Temp(..) => map.insert(*dst, Operand::Temp(*dst)),
-                }
-                *instr = Instr::Move{dst: *dst, src : new_src};
-            }
-            Instr::Binop { dst, op, lhs, rhs} => {
-                let new_lhs = replace_op(lhs, &map);
-                let new_rhs = replace_op(rhs, &map);
-                match (new_lhs, new_rhs) {
-                    (Operand::Imm(lhs), Operand::Imm(rhs)) => {
-                        let combined = combine(op, lhs, rhs);
-                        map.insert(*dst, combined);
-                        *instr = Instr::Move {dst: *dst, src: combined};
-                    },
-                    _ => {
-                        map.insert(*dst, Operand::Temp(*dst));
-                        *instr = Instr::Binop { dst: *dst, op: *op, lhs: new_lhs, rhs: new_rhs }
-                    }
-                }
-            }
+        let ghost pre = b.instrs@;
+        let new = prop_instr(&b.instrs[i], &mut map);
+        b.instrs.set(i, new);
+        proof {
+            broadcast use lemma_tempasm_take_step;
+            assert(b.instrs@.take(i as int) == pre.take(i as int));
         }
         i += 1;
     }
-    assert(b.instrs@.take(i as int) =~= b.instrs@);
-    use Terminator::{Ret, Branch, Jump};
-    b.term = match b.term {
-        Ret(r) => Ret(replace_op(&r, &map)),
-        Branch(cond, then, els) => Branch(replace_op(&cond, &map), then, els),
-        Jump(l) => Jump(l),
-    };
+    assert(b.instrs@.take(i as int) =~= b.instrs@ && old(b).instrs@.take(i as int) =~= old(b).instrs@);
+    b.term = prop_term(&b.term, &map);
 }
 
 pub fn local_prop(p: &mut Program)
