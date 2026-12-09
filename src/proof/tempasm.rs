@@ -1,5 +1,5 @@
 //! Facts about three-address code semantics, independent of any particular pass.
-use crate::ir::tempasm::Terminator;
+use crate::ir::tempasm::{Terminator, exec_instrs};
 // Everything here is ghost code, so the import only exists under Verus (`cfg(verus_only)`, declared in Cargo.toml).
 #[cfg(verus_only)]
 use crate::ir::tempasm::*;
@@ -192,12 +192,42 @@ pub open spec fn prog_equiv(n: Program, o: Program) -> bool {
             block_equiv(#[trigger] n.blocks[l], o.blocks[l])
 }
 
-
 pub proof fn lemma_block_equiv_targets(n: BasicBlock, o: BasicBlock)
     requires block_equiv(n, o)
     ensures forall|l : nat| o.term.wf(l) ==>  #[trigger] n.term.wf(l)
 {
     assert(term_equiv(n.term, o.term, exec_instrs(o.instrs@, Map::empty())));
+}
+
+proof fn lemma_run_equiv(n: Program, o: Program, l: Label, regs: Map<Reg, i64>, fuel: nat)
+    requires prog_equiv(n, o),
+    ensures  n.run(l, regs, fuel) == o.run(l, regs, fuel),
+    decreases fuel,
+{
+    if fuel > 0 && l < n.blocks.len() {
+        let nb = n.blocks[l as int];
+        let nr = exec_instrs(nb.instrs@, regs);
+        match nb.term {
+            Terminator::Ret(r) => {},
+            Terminator::Jump(l) => {
+                lemma_run_equiv(n, o, l, nr, (fuel - 1) as nat);
+            },
+            Terminator::Branch(c, t, e) => {
+                let jump = if c.eval(nr) != 0 {t} else {e};
+                lemma_run_equiv(n, o, jump, nr, (fuel - 1) as nat);
+
+            }
+        }
+    }
+}
+
+pub proof fn lemma_prog_equiv(n : Program, o: Program)
+    requires prog_equiv(n, o),
+    ensures forall|v: i64| n.returns(v) <==> o.returns(v)
+{
+    assert forall|f: nat|  #![trigger n.eval(f)] #![trigger o.eval(f)] n.eval(f) == o.eval(f) by { 
+        lemma_run_equiv(n, o, 0, Map::empty(), f);
+    }
 }
 
 

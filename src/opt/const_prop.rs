@@ -1,4 +1,4 @@
-use crate::ir::tempasm::*;
+use crate::{ir::tempasm::*, proof::tempasm::{block_equiv, lemma_prog_equiv, prog_equiv, term_equiv}};
 #[cfg(verus_only)]
 use crate::proof::tempasm::*;
 use vstd::prelude::*;
@@ -45,7 +45,7 @@ fn combine(op: &Binop, lhs: i64, rhs: i64) -> (r: Operand)
     Operand::Imm(new)
 }
 
-#[verifier::external_body]
+//#[verifier::external_body]
 fn prop_block(b: &mut BasicBlock)
     ensures block_equiv(*final(b), *old(b)),
 {
@@ -55,7 +55,11 @@ fn prop_block(b: &mut BasicBlock)
     let mut map: RegMap<Operand> = RegMap::new();
     let mut i = 0;
     while i < b.instrs.len()
-        invariant stable(map@),
+        invariant 0 <= i <= b.instrs@.len(), 
+                  map.depth() > 0,
+                  stable(map@),
+                  forall|regs: Map<Reg, i64>| agrees(map@, #[trigger] exec_instrs(b.instrs@.take(i as int), regs)),
+                  block_equiv(*b, *old(b))
         decreases b.instrs.len() - i,
     {
         let instr = &mut b.instrs[i];
@@ -86,12 +90,13 @@ fn prop_block(b: &mut BasicBlock)
         }
         i += 1;
     }
+    assert(b.instrs@.take(i as int) =~= b.instrs@);
     use Terminator::{Ret, Branch, Jump};
     b.term = match b.term {
         Ret(r) => Ret(replace_op(&r, &map)),
         Branch(cond, then, els) => Branch(replace_op(&cond, &map), then, els),
         Jump(l) => Jump(l),
-    }
+    };
 }
 
 pub fn local_prop(p: &mut Program)
@@ -100,11 +105,8 @@ pub fn local_prop(p: &mut Program)
 {
     let mut i = 0;
     while i < p.blocks.len()
-        invariant 0 <= i <= p.blocks.len(),
-                  p.wf(),
-                  forall|v : i64| p.returns(v) <==> old(p).returns(v),
-                //   forall|j: int| 0 <= j < i ==> block_equiv(p.blocks[j], old(p).blocks[j]),
-                //   forall|j: int| i as int <= j < p.blocks.len() ==> p.blocks[j] == old(p).blocks[j],
+        invariant p.wf(),
+                  prog_equiv(*p, *old(p))
 
         decreases p.blocks.len() - i,
     {
@@ -114,7 +116,6 @@ pub fn local_prop(p: &mut Program)
         proof { lemma_block_equiv_targets(*block, old_block) }
         i += 1;
     }
-    assume(false);
-
+    proof {lemma_prog_equiv(*p, *old(p));}
 }
 }
